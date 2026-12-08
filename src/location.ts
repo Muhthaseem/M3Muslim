@@ -5,6 +5,9 @@ export type SavedLocation = Position & {
   source: 'gps' | 'manual';
   accuracy?: number;
   updatedAt: string;
+  placeName?: string;
+  country?: string;
+  countryCode?: string;
 };
 
 const LOCATION_KEY = '@m3muslim/location';

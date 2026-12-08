@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["com.m3muslim.prayeralarm.PrayerAlarmModule"]
+  }
+}

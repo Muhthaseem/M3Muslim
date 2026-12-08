@@ -1,45 +1,95 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type PrayerKey = 'Fajr' | 'Dhuhr' | 'Asr' | 'Maghrib' | 'Isha';
+export type AzanPresetId = 'classic' | 'makkah' | 'madinah' | 'fajr-special' | 'omar-hisham';
+export type AzanVibrationPatternId = 'short' | 'double' | 'pulse' | 'long';
 
 export type AzanPreset = {
-  id: string;
+  id: AzanPresetId;
   name: string;
   description: string;
 };
 
 export type PrayerAzanSetting = {
   enabled: boolean;
-  presetId: string;
+  presetId: AzanPresetId;
   volume: number;
+  reminderEnabled: boolean;
+  reminderMinutesBefore: number;
+  vibrationEnabled: boolean;
+  vibrationPattern: AzanVibrationPatternId;
 };
 
 export type AzanSettings = Record<PrayerKey, PrayerAzanSetting>;
 
 export const AZAN_PRESETS: AzanPreset[] = [
-  { id: 'classic', name: 'Classic', description: 'Traditional full Azan' },
-  { id: 'makkah', name: 'Makkah style', description: 'Distinctive Haramain-style call' },
-  { id: 'madinah', name: 'Madinah style', description: 'Madinah-style call' },
-  { id: 'fajr-special', name: 'Fajr special', description: 'Dedicated Fajr-style call' },
+  { id: 'classic', name: 'Abdullah Al-Zaili', description: 'Al-Furqan Mosque · Jeddah' },
+  { id: 'makkah', name: 'Sheikh Shaya Al-Tamimi', description: 'Soothing voice' },
+  { id: 'fajr-special', name: 'Mishary Rashid Alafasy', description: 'Fajr Azan' },
+  { id: 'madinah', name: 'Mohamed Tarek', description: 'Best Azan' },
+  { id: 'omar-hisham', name: 'Omar Hisham Al Arabi', description: 'The call to prayer' },
 ];
 
 const AZAN_KEY = '@m3muslim/azan-settings';
-const AZAN_SCHEMA = 1;
+const AZAN_SCHEMA = 3;
+const vibrationPatternIds: AzanVibrationPatternId[] = ['short', 'double', 'pulse', 'long'];
 
 export const defaultAzanSettings: AzanSettings = {
-  Fajr: { enabled: true, presetId: 'fajr-special', volume: 80 },
-  Dhuhr: { enabled: true, presetId: 'classic', volume: 80 },
-  Asr: { enabled: true, presetId: 'classic', volume: 80 },
-  Maghrib: { enabled: true, presetId: 'classic', volume: 80 },
-  Isha: { enabled: true, presetId: 'classic', volume: 80 },
+  Fajr: {
+    enabled: true,
+    presetId: 'fajr-special',
+    volume: 80,
+    reminderEnabled: true,
+    reminderMinutesBefore: 10,
+    vibrationEnabled: false,
+    vibrationPattern: 'short',
+  },
+  Dhuhr: {
+    enabled: true,
+    presetId: 'classic',
+    volume: 80,
+    reminderEnabled: true,
+    reminderMinutesBefore: 10,
+    vibrationEnabled: false,
+    vibrationPattern: 'short',
+  },
+  Asr: {
+    enabled: true,
+    presetId: 'classic',
+    volume: 80,
+    reminderEnabled: true,
+    reminderMinutesBefore: 10,
+    vibrationEnabled: false,
+    vibrationPattern: 'short',
+  },
+  Maghrib: {
+    enabled: true,
+    presetId: 'classic',
+    volume: 80,
+    reminderEnabled: true,
+    reminderMinutesBefore: 10,
+    vibrationEnabled: false,
+    vibrationPattern: 'short',
+  },
+  Isha: {
+    enabled: true,
+    presetId: 'classic',
+    volume: 80,
+    reminderEnabled: true,
+    reminderMinutesBefore: 10,
+    vibrationEnabled: false,
+    vibrationPattern: 'short',
+  },
 };
 
 export async function loadAzanSettings(): Promise<AzanSettings> {
   const raw = await AsyncStorage.getItem(AZAN_KEY);
   if (!raw) return defaultAzanSettings;
 
-  const stored = JSON.parse(raw) as { schema: number; settings: AzanSettings };
-  if (stored.schema !== AZAN_SCHEMA) return defaultAzanSettings;
+  const stored = JSON.parse(raw) as { schema: number; settings: Partial<AzanSettings> };
+  if (stored.schema !== 1 && stored.schema !== 2 && stored.schema !== AZAN_SCHEMA) {
+    return defaultAzanSettings;
+  }
 
   return {
     Fajr: mergeSetting(stored.settings?.Fajr, defaultAzanSettings.Fajr),
@@ -54,10 +104,26 @@ function mergeSetting(value: PrayerAzanSetting | undefined, fallback: PrayerAzan
   if (!value) return fallback;
   return {
     enabled: typeof value.enabled === 'boolean' ? value.enabled : fallback.enabled,
-    presetId: typeof value.presetId === 'string' ? value.presetId : fallback.presetId,
+    presetId: AZAN_PRESETS.some((preset) => preset.id === value.presetId)
+      ? value.presetId
+      : fallback.presetId,
     volume: typeof value.volume === 'number'
       ? Math.min(100, Math.max(0, value.volume))
       : fallback.volume,
+    reminderEnabled: typeof value.reminderEnabled === 'boolean'
+      ? value.reminderEnabled
+      : typeof value.enabled === 'boolean'
+        ? value.enabled
+        : fallback.reminderEnabled,
+    reminderMinutesBefore: typeof value.reminderMinutesBefore === 'number'
+      ? Math.min(60, Math.max(1, Math.round(value.reminderMinutesBefore)))
+      : fallback.reminderMinutesBefore,
+    vibrationEnabled: typeof value.vibrationEnabled === 'boolean'
+      ? value.vibrationEnabled
+      : fallback.vibrationEnabled,
+    vibrationPattern: vibrationPatternIds.includes(value.vibrationPattern)
+      ? value.vibrationPattern
+      : fallback.vibrationPattern,
   };
 }
 

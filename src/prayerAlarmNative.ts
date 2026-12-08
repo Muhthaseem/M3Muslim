@@ -1,0 +1,34 @@
+import { requireOptionalNativeModule } from 'expo';
+import type { PrayerAlarmEvent } from './prayerAlarm';
+import type { PrayerWidgetData } from './prayerWidget';
+
+type PrayerAlarmNativeModule = {
+  ensureNotificationChannels: () => void;
+  replaceSchedule: (schedule: string) => Promise<void>;
+  updatePrayerWidget: (data: string) => Promise<void>;
+  requestWidgetPin: (automatic: boolean) => boolean;
+};
+
+const nativeModule = requireOptionalNativeModule<PrayerAlarmNativeModule>('M3MuslimPrayerAlarm');
+
+export const prayerAlarmNativeAvailable = nativeModule !== null;
+
+export function ensurePrayerAlarmChannels() {
+  nativeModule?.ensureNotificationChannels();
+}
+
+export function replaceNativePrayerAlarmSchedule(events: PrayerAlarmEvent[]) {
+  if (!nativeModule) {
+    throw new Error('Native prayer alarms require an Android development build.');
+  }
+  return nativeModule.replaceSchedule(JSON.stringify(events));
+}
+
+export function updatePrayerWidget(data: PrayerWidgetData) {
+  if (!nativeModule) return Promise.resolve();
+  return nativeModule.updatePrayerWidget(JSON.stringify(data));
+}
+
+export function requestPrayerWidgetPin(automatic = true) {
+  return nativeModule?.requestWidgetPin(automatic) ?? false;
+}
