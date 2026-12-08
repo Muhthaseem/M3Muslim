@@ -1,0 +1,17 @@
+<resources>
+  <style name="PrayerWidgetTimeLabel">
+    <item name="android:layout_width">wrap_content</item>
+    <item name="android:layout_height">wrap_content</item>
+    <item name="android:textColor">@color/prayer_widget_secondary</item>
+    <item name="android:textSize">10sp</item>
+  </style>
+  <style name="PrayerWidgetTime">
+    <item name="android:layout_width">wrap_content</item>
+    <item name="android:layout_height">wrap_content</item>
+    <item name="android:layout_marginTop">2dp</item>
+    <item name="android:fontFamily">sans</item>
+    <item name="android:textColor">@color/prayer_widget_secondary</item>
+    <item name="android:textSize">11sp</item>
+    <item name="android:textStyle">bold</item>
+  </style>
+</resources>

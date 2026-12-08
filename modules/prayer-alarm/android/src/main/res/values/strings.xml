@@ -1,0 +1,4 @@
+<resources>
+  <string name="prayer_times_widget_label">Pray Watch</string>
+  <string name="prayer_times_widget_description">A prayer schedule and a countdown to the next prayer.</string>
+</resources>

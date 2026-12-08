@@ -1,0 +1,7 @@
+<resources>
+  <color name="prayer_widget_gold">#E8AE42</color>
+  <color name="prayer_widget_green">#42C58A</color>
+  <color name="prayer_widget_secondary">#A1A7A3</color>
+  <color name="prayer_widget_text">#F4F5F4</color>
+  <color name="prayer_widget_track">#29322E</color>
+</resources>

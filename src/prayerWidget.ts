@@ -1,5 +1,11 @@
-import { dailyPrayers, type Position } from './prayers';
+import {
+  dailyPrayers,
+  defaultPrayerCalculationSettings,
+  type Position,
+  type PrayerCalculationSettings,
+} from './prayers';
 import type { PrayerKey } from './azan';
+import { addCalendarDays, dateInTimeZone, formatTimeInTimeZone } from './timezone';
 
 export type PrayerWidgetPrayerKey = PrayerKey | 'Sunrise';
 
@@ -12,6 +18,7 @@ export type PrayerWidgetPrayer = {
 
 export type PrayerWidgetData = {
   locationLabel: string;
+  timeZoneId: string;
   days: Array<{
     dateKey: string;
     prayers: PrayerWidgetPrayer[];
@@ -35,18 +42,21 @@ const dateKey = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 export function buildPrayerWidgetData(
-  position: (Position & { placeName?: string }) | undefined,
+  position: (Position & { placeName?: string; timeZoneId?: string }) | undefined,
   now: Date,
   daysToSchedule = 30,
+  calculationSettings: PrayerCalculationSettings = defaultPrayerCalculationSettings,
 ): PrayerWidgetData {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const today = position?.timeZoneId
+    ? dateInTimeZone(now, position.timeZoneId)
+    : new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
   const days: PrayerWidgetData['days'] = [];
   const upcoming: PrayerWidgetData['upcoming'] = [];
 
   if (position) {
     for (let offset = -1; offset <= daysToSchedule; offset += 1) {
-      const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset);
-      const dailySchedule = dailyPrayers(position, date);
+      const date = addCalendarDays(today, offset);
+      const dailySchedule = dailyPrayers(position, date, calculationSettings);
       const prayers = dailySchedule
         .filter((prayer) => Number.isFinite(prayer.time.getTime()))
         .map((prayer) => {
@@ -56,7 +66,7 @@ export function buildPrayerWidgetData(
           return {
             key,
             label: prayerLabels[key],
-            time: prayer.time.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }),
+            time: formatTimeInTimeZone(prayer.time, position.timeZoneId),
             triggerAt,
           };
         });
@@ -68,6 +78,7 @@ export function buildPrayerWidgetData(
   return {
     locationLabel: position?.placeName?.trim()
       || (position ? `${position.latitude.toFixed(2)}, ${position.longitude.toFixed(2)}` : 'Set your location'),
+    timeZoneId: position?.timeZoneId ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     days,
     upcoming,
   };

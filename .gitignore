@@ -2,6 +2,10 @@ node_modules/
 .expo/
 .npm-cache/
 dist/
-android/
-ios/
+/android/
+/ios/
+**/android/.gradle/
+**/android/build/
+**/ios/Pods/
+**/ios/build/
 *.tsbuildinfo

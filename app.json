@@ -23,7 +23,7 @@
       [
         "expo-notifications",
         {
-          "defaultChannel": "prayer-times"
+          "defaultChannel": "prayer-reminders"
         }
       ],
       "./plugins/withPrayerAlarm",

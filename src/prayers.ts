@@ -1,11 +1,66 @@
-import { CalculationMethod, Coordinates, HighLatitudeRule, PrayerTimes, Qibla } from 'adhan';
+import { CalculationMethod, Coordinates, HighLatitudeRule, Madhab, PrayerTimes, Qibla } from 'adhan';
+import type { PrayerKey } from './azan';
 
 export type Position = { latitude: number; longitude: number };
 
-export function dailyPrayers(position: Position, date: Date) {
+export const calculationMethodOptions = [
+  { id: 'MuslimWorldLeague', label: 'Muslim World League' },
+  { id: 'Egyptian', label: 'Egyptian' },
+  { id: 'Karachi', label: 'Karachi' },
+  { id: 'UmmAlQura', label: 'Umm Al-Qura' },
+  { id: 'Dubai', label: 'Dubai' },
+  { id: 'MoonsightingCommittee', label: 'Moonsighting Committee' },
+  { id: 'NorthAmerica', label: 'North America' },
+  { id: 'Kuwait', label: 'Kuwait' },
+  { id: 'Qatar', label: 'Qatar' },
+  { id: 'Singapore', label: 'Singapore' },
+  { id: 'Tehran', label: 'Tehran' },
+  { id: 'Turkey', label: 'Turkey' },
+] as const;
+
+export type CalculationMethodId = (typeof calculationMethodOptions)[number]['id'];
+export type AsrMethod = 'standard' | 'hanafi';
+export type PrayerCalculationSettings = {
+  calculationMethod: CalculationMethodId;
+  asrMethod: AsrMethod;
+  adjustments: Record<PrayerKey, number>;
+};
+
+export const defaultPrayerCalculationSettings: PrayerCalculationSettings = {
+  calculationMethod: 'MuslimWorldLeague',
+  asrMethod: 'standard',
+  adjustments: { Fajr: 0, Dhuhr: 0, Asr: 0, Maghrib: 0, Isha: 0 },
+};
+
+const calculationMethods: Record<CalculationMethodId, () => ReturnType<typeof CalculationMethod.MuslimWorldLeague>> = {
+  MuslimWorldLeague: CalculationMethod.MuslimWorldLeague,
+  Egyptian: CalculationMethod.Egyptian,
+  Karachi: CalculationMethod.Karachi,
+  UmmAlQura: CalculationMethod.UmmAlQura,
+  Dubai: CalculationMethod.Dubai,
+  MoonsightingCommittee: CalculationMethod.MoonsightingCommittee,
+  NorthAmerica: CalculationMethod.NorthAmerica,
+  Kuwait: CalculationMethod.Kuwait,
+  Qatar: CalculationMethod.Qatar,
+  Singapore: CalculationMethod.Singapore,
+  Tehran: CalculationMethod.Tehran,
+  Turkey: CalculationMethod.Turkey,
+};
+
+export function dailyPrayers(
+  position: Position & { timeZoneId?: string },
+  date: Date,
+  settings: PrayerCalculationSettings = defaultPrayerCalculationSettings,
+) {
   const coordinates = new Coordinates(position.latitude, position.longitude);
-  const parameters = CalculationMethod.MuslimWorldLeague();
+  const parameters = calculationMethods[settings.calculationMethod]();
   parameters.highLatitudeRule = HighLatitudeRule.recommended(coordinates);
+  parameters.madhab = settings.asrMethod === 'hanafi' ? Madhab.Hanafi : Madhab.Shafi;
+  parameters.adjustments.fajr += settings.adjustments.Fajr;
+  parameters.adjustments.dhuhr += settings.adjustments.Dhuhr;
+  parameters.adjustments.asr += settings.adjustments.Asr;
+  parameters.adjustments.maghrib += settings.adjustments.Maghrib;
+  parameters.adjustments.isha += settings.adjustments.Isha;
   const times = new PrayerTimes(coordinates, date, parameters);
   return [
     { name: 'Fajr', time: times.fajr, hasAzan: true },

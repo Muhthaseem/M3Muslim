@@ -1,0 +1,121 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/widget_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/prayer_widget_background"
+  android:gravity="center_vertical"
+  android:orientation="vertical"
+  android:paddingStart="11dp"
+  android:paddingTop="8dp"
+  android:paddingEnd="11dp"
+  android:paddingBottom="8dp">
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+    <TextView
+      android:id="@+id/widget_date"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:fontFamily="sans"
+      android:text="Nov 15"
+      android:textColor="@color/prayer_widget_gold"
+      android:textSize="12sp"
+      android:textStyle="bold" />
+    <ImageView
+      android:layout_width="13dp"
+      android:layout_height="13dp"
+      android:layout_marginStart="5dp"
+      android:contentDescription="@null"
+      android:src="@drawable/ic_prayer_widget_moon" />
+    <TextView
+      android:id="@+id/widget_hijri"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="4dp"
+      android:layout_weight="1"
+      android:ellipsize="end"
+      android:singleLine="true"
+      android:text="5 Jum. II"
+      android:textColor="@color/prayer_widget_gold"
+      android:textSize="11sp"
+      android:textStyle="bold" />
+  </LinearLayout>
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="7dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+    <ImageView
+      android:id="@+id/widget_prayer_icon"
+      android:layout_width="24dp"
+      android:layout_height="24dp"
+      android:contentDescription="Next prayer"
+      android:src="@drawable/ic_prayer_widget_sun" />
+    <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="7dp"
+      android:layout_weight="1"
+      android:orientation="vertical">
+      <TextView
+        android:id="@+id/widget_prayer_name"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:singleLine="true"
+        android:text="Maghrib"
+        android:textColor="@color/prayer_widget_text"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+      <TextView
+        android:id="@+id/widget_prayer_time"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="1dp"
+        android:text="6:58 PM"
+        android:textColor="@color/prayer_widget_secondary"
+        android:textSize="12sp" />
+    </LinearLayout>
+  </LinearLayout>
+
+  <TextView
+    android:id="@+id/widget_countdown"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="5dp"
+    android:fontFamily="sans"
+    android:singleLine="true"
+    android:text="1:57:08"
+    android:textColor="@color/prayer_widget_text"
+    android:textSize="25sp"
+    android:textStyle="bold" />
+
+  <ProgressBar
+    android:id="@+id/widget_progress"
+    style="?android:attr/progressBarStyleHorizontal"
+    android:layout_width="match_parent"
+    android:layout_height="5dp"
+    android:layout_marginTop="3dp"
+    android:indeterminate="false"
+    android:max="1000"
+    android:progress="0"
+    android:progressDrawable="@drawable/prayer_widget_progress" />
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="4dp"
+    android:orientation="horizontal">
+    <TextView android:id="@+id/fajr_label" style="@style/PrayerWidgetTimeLabel" android:layout_width="0dp" android:layout_weight="1" android:text="FJR" android:gravity="center" android:textSize="9sp" />
+    <TextView android:id="@+id/sunrise_label" style="@style/PrayerWidgetTimeLabel" android:layout_width="0dp" android:layout_weight="1" android:text="SHK" android:gravity="center" android:textSize="9sp" />
+    <TextView android:id="@+id/dhuhr_label" style="@style/PrayerWidgetTimeLabel" android:layout_width="0dp" android:layout_weight="1" android:text="DHR" android:gravity="center" android:textSize="9sp" />
+    <TextView android:id="@+id/asr_label" style="@style/PrayerWidgetTimeLabel" android:layout_width="0dp" android:layout_weight="1" android:text="ASR" android:gravity="center" android:textSize="9sp" />
+    <TextView android:id="@+id/maghrib_label" style="@style/PrayerWidgetTimeLabel" android:layout_width="0dp" android:layout_weight="1" android:text="MGB" android:gravity="center" android:textSize="9sp" />
+    <TextView android:id="@+id/isha_label" style="@style/PrayerWidgetTimeLabel" android:layout_width="0dp" android:layout_weight="1" android:text="ISH" android:gravity="center" android:textSize="9sp" />
+  </LinearLayout>
+</LinearLayout>

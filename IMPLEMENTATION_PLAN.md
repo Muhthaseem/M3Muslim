@@ -2,7 +2,7 @@
 
 ## Release scope
 
-Ship Android first with three main tabs and a Settings entry. Prayers shows today's five prayer starts, sunrise, the next prayer's time, and a live countdown. Android's ongoing notification shows the same next prayer and updates at each transition. Quran lists all 114 surahs and pairs each Arabic ayah with its selected translation. Directions uses the current device location and heading to point toward the Kaaba and shows the true-north bearing. Follow with iOS using local notifications and an optional Live Activity.
+Ship Android first with three main tabs and a Settings entry. Prayers shows today's five prayer starts, sunrise, the next prayer's time, and a live countdown. Prayer reminders and Azan alerts appear only at their scheduled times; do not keep an ongoing countdown notification. The in-app countdown and home-screen widget remain available. The Quran reader remains pending and is excluded from the current implementation work. Directions uses the current device location and heading to point toward the Kaaba and shows the true-north bearing. Follow with iOS using local notifications and an optional Live Activity.
 
 The app works offline after location setup and after the selected Quran translation is installed. It requires no account or server for calculations, reading, or local reminders. English is the initial interface and translation language assumption. Keep the data model ready for additional approved editions, including Tamil and Sinhala if desired.
 
@@ -26,17 +26,17 @@ The app works offline after location setup and after the selected Quran translat
 
 [Adhan JS calculation settings](https://github.com/batoulapps/adhan-js/blob/develop/METHODS.md)
 
-## 3. Android Azan and ongoing countdown
+## 3. Android Azan alerts
 
-1. Add an Expo native module in Kotlin and a config plugin for Android permissions, receivers, and service configuration. Create separate channels for the silent countdown and prayer alerts. Request notification permission in context, then offer exact-alarm settings when the user enables alerts. Default the countdown on after location setup and notification permission. Provide a toggle and a clear indicator when Android blocks it.
+1. Add an Expo native module in Kotlin and a config plugin for Android permissions, receivers, and service configuration. Create channels for prayer alerts. Request notification permission in context, then offer exact-alarm settings when the user enables alerts. Provide a clear indicator when Android blocks alerts.
 2. Expose per-prayer controls for full Azan, a short alert, or off. Bundle recordings only after verifying redistribution terms and attribution, with a separate Fajr recording if available. Provide audio preview, visible playback controls, and a Stop action. Schedule exact alarms through AlarmManager when authorized. Explain approximate delivery when only inexact scheduling is available.
 3. Build a rolling schedule with stable Android alarm identifiers. Persist the desired schedule and reconcile it whenever preferences, location, permissions, clock, or time zone change. Restore after reboot and app update. Recheck each event against current settings before firing to prevent stale or duplicate playback. Refresh the schedule independently of opening the UI and verify the renewal mechanism on real devices.
 4. Start authorized full Azan playback through the native media playback foreground service from eligible exact alarms. Respect audio focus, device sound settings, and Do Not Disturb. Verify whether and when the platform permits background playback, then implement short-notification delivery for unsupported paths. Avoid double audio by coordinating notification sound with the playback path.
-5. Publish one ongoing notification with a system chronometer, next-prayer name, local time, and zone when useful. Replace it at the prayer boundary even when prayer audio is off. Open the Prayers tab on tap. The OS controls notification visibility and can allow the user to dismiss it. Respect user dismissal and the app toggle.
+5. Do not publish an ongoing countdown notification. Keep the countdown in the app and widget. Deliver only scheduled advance reminders and prayer-time alerts; remove any legacy countdown notification during app startup.
 
-**Acceptance** — On supported Android phones with permission granted, exactly one enabled alert fires per prayer under screen lock and ordinary idle. Stop works, disabled prayers stay silent, and the countdown advances. Verify notification denial, exact-alarm denial and revocation, reboot, app updates, power-saving modes, and force-stop behavior. Document recovery after force-stop and any device-specific delivery limits.
+**Acceptance** — On supported Android phones with permission granted, exactly one enabled reminder or prayer alert fires per schedule under screen lock and ordinary idle, with no ongoing countdown notification. Stop works, disabled prayers stay silent, and the countdown advances in the app and widget. Verify notification denial, exact-alarm denial and revocation, reboot, app updates, power-saving modes, and force-stop behavior. Document recovery after force-stop and any device-specific delivery limits.
 
-[Android exact alarms](https://developer.android.com/develop/background-work/services/alarms), [Android notification chronometer](https://developer.android.com/reference/android/app/Notification.Builder.html)
+[Android exact alarms](https://developer.android.com/develop/background-work/services/alarms), [Android notifications](https://developer.android.com/develop/ui/views/notifications)
 
 ## 4. Quran library and reader
 
@@ -71,7 +71,7 @@ The app works offline after location setup and after the selected Quran translat
 | Milestone | Work | Exit criterion |
 | --- | --- | --- |
 | Starter | Expo project, three tabs, foreground GPS, daily calculation and Qibla preview | Type-check and bundle successfully. Confirm GPS and compass on hardware. |
-| Prayer beta | Saved settings, zone resolution, method controls, exact alarms, and ongoing notification | Pass Android lifecycle and alarm tests across at least two device manufacturers. |
+| Prayer beta | Saved settings, zone resolution, method controls, exact alerts, and widget | Pass Android lifecycle and alarm tests across at least two device manufacturers. |
 | Quran beta | Approved editions, import validation, offline reader, and bookmarks | Verify all surahs and translations, plus Arabic layout and screen-reader order. |
 | Android release | Integrate, review privacy and content credits, verify battery and accessibility, run closed testing | Pass offline, large text, TalkBack, denial, reboot, and travel scenarios. Review store disclosures and ship the signed build. |
 | iOS release | Local alerts, Live Activity, and device testing | Verify VoiceOver, notifications, and Live Activity across supported versions. Review App Store disclosures and ship the signed build. |

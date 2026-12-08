@@ -1,5 +1,11 @@
-import { dailyPrayers, type Position } from './prayers';
+import {
+  dailyPrayers,
+  defaultPrayerCalculationSettings,
+  type Position,
+  type PrayerCalculationSettings,
+} from './prayers';
 import type { AzanSettings, AzanVibrationPatternId, PrayerKey } from './azan';
+import { addCalendarDays, dateInTimeZone, formatTimeInTimeZone } from './timezone';
 
 export type PrayerAlarmType = 'reminder' | 'prayer';
 
@@ -38,21 +44,21 @@ const soundResources: Record<AzanSettings[PrayerKey]['presetId'], string> = {
 const dateKey = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
-const formatTime = (date: Date) =>
-  date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
-
 export function buildPrayerAlarmSchedule(
-  position: Position,
+  position: Position & { timeZoneId?: string },
   settings: AzanSettings,
   now: Date,
   days = 30,
+  calculationSettings: PrayerCalculationSettings = defaultPrayerCalculationSettings,
 ): PrayerAlarmEvent[] {
   const events: PrayerAlarmEvent[] = [];
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const today = position.timeZoneId
+    ? dateInTimeZone(now, position.timeZoneId)
+    : new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
 
   for (let dayOffset = 0; dayOffset < days; dayOffset += 1) {
-    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + dayOffset);
-    for (const prayer of dailyPrayers(position, date)) {
+    const date = addCalendarDays(today, dayOffset);
+    for (const prayer of dailyPrayers(position, date, calculationSettings)) {
       if (!prayer.hasAzan || !Number.isFinite(prayer.time.getTime())) continue;
       const prayerKey = prayer.name as PrayerKey;
       const setting = settings[prayerKey];
@@ -75,7 +81,7 @@ export function buildPrayerAlarmSchedule(
           triggerAt: reminderAt,
           type: 'reminder',
           title: `${prayerKey} in ${setting.reminderMinutesBefore} minutes`,
-          body: `Azan is scheduled for ${formatTime(prayer.time)}.`,
+          body: `Azan is scheduled for ${formatTimeInTimeZone(prayer.time, position.timeZoneId)}.`,
         });
       }
 
