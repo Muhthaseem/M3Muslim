@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "M3 Muslim",
+    "slug": "m3-muslim",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "plugins": [
+      ["expo-location", {
+        "locationWhenInUsePermission": "M3 Muslim uses your location to calculate prayer times and show the Qibla direction."
+      }]
+    ],
+    "android": { "package": "com.m3muslim.app" },
+    "ios": { "bundleIdentifier": "com.m3muslim.app" }
+  }
+}
