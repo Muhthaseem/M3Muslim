@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { withAppBuildGradle, withDangerousMod } = require('@expo/config-plugins');
+const { withAppBuildGradle, withDangerousMod, withMainActivity } = require('@expo/config-plugins');
 
 const audioFiles = [
   ['Azan by Abdullah Al-Zaili Mosque Al-Furqan Jeddah(MP3_320K).mp3', 'azan_classic.mp3'],
@@ -44,8 +44,65 @@ function withWindowsShortCmakePaths(config) {
   });
 }
 
+function withPhysicalButtonAzanStop(config) {
+  return withMainActivity(config, (modConfig) => {
+    let contents = modConfig.modResults.contents;
+
+    if (!contents.includes('import android.view.KeyEvent')) {
+      contents = contents.replace(
+        'import android.os.Bundle',
+        'import android.os.Bundle\nimport android.view.KeyEvent',
+      );
+    }
+
+    if (!contents.includes('import com.m3muslim.prayeralarm.PrayerPlaybackService')) {
+      contents = contents.replace(
+        'import expo.modules.ReactActivityDelegateWrapper',
+        'import com.m3muslim.prayeralarm.PrayerPlaybackService\n\nimport expo.modules.ReactActivityDelegateWrapper',
+      );
+    }
+
+    if (!contents.includes('override fun dispatchKeyEvent(event: KeyEvent)')) {
+      const marker = 'class MainActivity : ReactActivity() {';
+      const methodBlock = [
+        marker,
+        '  override fun dispatchKeyEvent(event: KeyEvent): Boolean {',
+        '    if (',
+        '      event.action == KeyEvent.ACTION_DOWN &&',
+        '      PrayerPlaybackService.isPlaying &&',
+        '      isAzanStopKey(event.keyCode)',
+        '    ) {',
+        '      PrayerPlaybackService.stop(this)',
+        '      return true',
+        '    }',
+        '    return super.dispatchKeyEvent(event)',
+        '  }',
+        '',
+        '  private fun isAzanStopKey(keyCode: Int): Boolean =',
+        '    keyCode == KeyEvent.KEYCODE_VOLUME_UP ||',
+        '      keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||',
+        '      keyCode == KeyEvent.KEYCODE_VOLUME_MUTE ||',
+        '      keyCode == KeyEvent.KEYCODE_POWER ||',
+        '      keyCode == KeyEvent.KEYCODE_HEADSETHOOK ||',
+        '      keyCode == KeyEvent.KEYCODE_MEDIA_STOP ||',
+        '      keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE ||',
+        '      keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE',
+      ].join('\n');
+
+      if (!contents.includes(marker)) {
+        throw new Error('Could not find MainActivity declaration in MainActivity.kt.');
+      }
+      contents = contents.replace(marker, methodBlock);
+    }
+
+    modConfig.modResults.contents = contents;
+    return modConfig;
+  });
+}
+
 module.exports = function withPrayerAlarm(config) {
   config = withWindowsShortCmakePaths(config);
+  config = withPhysicalButtonAzanStop(config);
   return withDangerousMod(config, [
     'android',
     async (modConfig) => {

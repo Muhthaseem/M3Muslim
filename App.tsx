@@ -50,6 +50,7 @@ import {
   ensurePrayerAlarmChannels,
   prayerAlarmNativeAvailable,
   requestPrayerWidgetPin,
+  requestPrayerCountdownWidgetPin,
   replaceNativePrayerAlarmSchedule,
   updatePrayerWidget,
 } from './src/prayerAlarmNative';
@@ -494,7 +495,12 @@ function Home() {
     if (Platform.OS !== 'android' || !prayerAlarmNativeAvailable) return;
     let active = true;
 
-    void updatePrayerWidget(buildPrayerWidgetData(position, new Date(), 30, calculationSettings)).catch((error: unknown) => {
+    void updatePrayerWidget(buildPrayerWidgetData(
+      position,
+      new Date(),
+      30,
+      calculationSettings,
+    )).catch((error: unknown) => {
       console.error('Failed to update the prayer home-screen widget.', error);
     });
 
@@ -1243,6 +1249,25 @@ function Home() {
     </>
   ) : null;
 
+  const requestHomeWidget = (type: 'curve' | 'countdown') => {
+    if (!prayerAlarmNativeAvailable) {
+      setWidgetMessage('Install the Android development build to add a home-screen widget.');
+      return;
+    }
+    try {
+      const requested = type === 'curve'
+        ? requestPrayerWidgetPin(false)
+        : requestPrayerCountdownWidgetPin(false);
+      const title = type === 'curve' ? 'Prayer Day Curve' : 'Prayer Countdown';
+      setWidgetMessage(requested
+        ? `Confirm adding ${title} to your home screen.`
+        : `If the prompt did not appear, add ${title} from your launcher’s Widgets list.`);
+    } catch (error) {
+      console.error(`Failed to request the ${type} widget pin prompt.`, error);
+      setWidgetMessage('The widget could not be added. Try it from your launcher’s Widgets list.');
+    }
+  };
+
   return (
     <SafeAreaView
       style={[styles.page, { backgroundColor: 'transparent' }]}
@@ -1263,8 +1288,8 @@ function Home() {
         <View style={styles.brandRow}>
           <View style={styles.brandIdentity}>
             <Image
-              source={require('./assets/m3-muslim.png')}
-              style={{ width: 42, height: 42, borderRadius: 12 }}
+              source={require('./M3_Muslim.png')}
+              style={{ width: 42, height: 42, borderRadius: 10 }}
               accessible={false}
             />
             <View>
@@ -1611,32 +1636,26 @@ function Home() {
                     <MaterialCommunityIcons name="view-dashboard-outline" size={20} color={colors.accent} />
                   </View>
                   <View style={styles.sectionTitleBlock}>
-                    <Text style={styles.fieldSectionTitle}>Prayer times widget</Text>
+                    <Text style={styles.fieldSectionTitle}>Home-screen widgets</Text>
                     <Text style={styles.sectionDescription}>
-                      A dark Pray Watch widget with the next prayer countdown and today’s times. Resize it for compact, wide, or chart views.
+                      Add a live sun-curve view or a countdown with day progress and all five prayer times.
                     </Text>
                   </View>
                 </View>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => {
-                    if (!prayerAlarmNativeAvailable) {
-                      setWidgetMessage('Install the Android development build to add the home-screen widget.');
-                      return;
-                    }
-                    try {
-                      const requested = requestPrayerWidgetPin(false);
-                      setWidgetMessage(requested
-                        ? 'Confirm adding M3 Muslim to your home screen.'
-                        : 'If the prompt did not appear, add M3 Muslim from your launcher’s Widgets list.');
-                    } catch (error) {
-                      console.error('Failed to request the prayer widget pin prompt.', error);
-                      setWidgetMessage('The widget could not be added. Try it from your launcher’s Widgets list.');
-                    }
-                  }}
+                  onPress={() => requestHomeWidget('curve')}
                   style={styles.widgetAddButton}
                 >
-                  <Text style={styles.widgetAddButtonText}>Add home-screen widget</Text>
+                  <Text style={styles.widgetAddButtonText}>Add prayer day curve</Text>
+                  <MaterialCommunityIcons name="arrow-top-right" size={17} color="#fff" />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => requestHomeWidget('countdown')}
+                  style={styles.widgetAddButton}
+                >
+                  <Text style={styles.widgetAddButtonText}>Add prayer countdown</Text>
                   <MaterialCommunityIcons name="arrow-top-right" size={17} color="#fff" />
                 </Pressable>
                 {!!widgetMessage && (

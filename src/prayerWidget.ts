@@ -1,5 +1,5 @@
 import {
-  dailyPrayers,
+  dailyPrayerSchedule,
   defaultPrayerCalculationSettings,
   type Position,
   type PrayerCalculationSettings,
@@ -21,6 +21,7 @@ export type PrayerWidgetData = {
   timeZoneId: string;
   days: Array<{
     dateKey: string;
+    sunsetAt?: number;
     prayers: PrayerWidgetPrayer[];
   }>;
   upcoming: Array<{
@@ -56,8 +57,10 @@ export function buildPrayerWidgetData(
   if (position) {
     for (let offset = -1; offset <= daysToSchedule; offset += 1) {
       const date = addCalendarDays(today, offset);
-      const dailySchedule = dailyPrayers(position, date, calculationSettings);
+      const dailySchedule = dailyPrayerSchedule(position, date, calculationSettings);
+      const sunsetAt = dailySchedule.sunset.getTime();
       const prayers = dailySchedule
+        .prayers
         .filter((prayer) => Number.isFinite(prayer.time.getTime()))
         .map((prayer) => {
           const key = prayer.name as PrayerWidgetPrayerKey;
@@ -71,7 +74,11 @@ export function buildPrayerWidgetData(
           };
         });
 
-      days.push({ dateKey: dateKey(date), prayers });
+      days.push({
+        dateKey: dateKey(date),
+        sunsetAt: Number.isFinite(sunsetAt) ? sunsetAt : undefined,
+        prayers,
+      });
     }
   }
 

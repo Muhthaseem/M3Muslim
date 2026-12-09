@@ -25,5 +25,9 @@ class PrayerAlarmModule : Module() {
     Function("requestWidgetPin") { automatic: Boolean ->
       PrayerTimesWidgetProvider.requestPin(context, automatic)
     }
+
+    Function("requestPrayerCountdownWidgetPin") { automatic: Boolean ->
+      PrayerClockWeatherWidgetProvider.requestPin(context, automatic)
+    }
   }
 }

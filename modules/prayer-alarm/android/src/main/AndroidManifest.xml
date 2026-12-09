@@ -41,5 +41,18 @@
         android:name="android.appwidget.provider"
         android:resource="@xml/prayer_times_widget_info" />
     </receiver>
+    <receiver
+      android:name="com.m3muslim.prayeralarm.PrayerClockWeatherWidgetProvider"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        <action android:name="android.intent.action.DATE_CHANGED" />
+        <action android:name="android.intent.action.TIME_CHANGED" />
+        <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/prayer_clock_weather_widget_info" />
+    </receiver>
   </application>
 </manifest>

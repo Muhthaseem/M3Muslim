@@ -7,6 +7,7 @@ type PrayerAlarmNativeModule = {
   replaceSchedule: (schedule: string) => Promise<void>;
   updatePrayerWidget: (data: string) => Promise<void>;
   requestWidgetPin: (automatic: boolean) => boolean;
+  requestPrayerCountdownWidgetPin: (automatic: boolean) => boolean;
 };
 
 const nativeModule = requireOptionalNativeModule<PrayerAlarmNativeModule>('M3MuslimPrayerAlarm');
@@ -31,4 +32,8 @@ export function updatePrayerWidget(data: PrayerWidgetData) {
 
 export function requestPrayerWidgetPin(automatic = true) {
   return nativeModule?.requestWidgetPin(automatic) ?? false;
+}
+
+export function requestPrayerCountdownWidgetPin(automatic = false) {
+  return nativeModule?.requestPrayerCountdownWidgetPin(automatic) ?? false;
 }

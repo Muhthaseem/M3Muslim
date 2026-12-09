@@ -47,7 +47,7 @@ const calculationMethods: Record<CalculationMethodId, () => ReturnType<typeof Ca
   Turkey: CalculationMethod.Turkey,
 };
 
-export function dailyPrayers(
+export function dailyPrayerSchedule(
   position: Position & { timeZoneId?: string },
   date: Date,
   settings: PrayerCalculationSettings = defaultPrayerCalculationSettings,
@@ -62,14 +62,25 @@ export function dailyPrayers(
   parameters.adjustments.maghrib += settings.adjustments.Maghrib;
   parameters.adjustments.isha += settings.adjustments.Isha;
   const times = new PrayerTimes(coordinates, date, parameters);
-  return [
-    { name: 'Fajr', time: times.fajr, hasAzan: true },
-    { name: 'Sunrise', time: times.sunrise, hasAzan: false },
-    { name: 'Dhuhr', time: times.dhuhr, hasAzan: true },
-    { name: 'Asr', time: times.asr, hasAzan: true },
-    { name: 'Maghrib', time: times.maghrib, hasAzan: true },
-    { name: 'Isha', time: times.isha, hasAzan: true },
-  ];
+  return {
+    prayers: [
+      { name: 'Fajr', time: times.fajr, hasAzan: true },
+      { name: 'Sunrise', time: times.sunrise, hasAzan: false },
+      { name: 'Dhuhr', time: times.dhuhr, hasAzan: true },
+      { name: 'Asr', time: times.asr, hasAzan: true },
+      { name: 'Maghrib', time: times.maghrib, hasAzan: true },
+      { name: 'Isha', time: times.isha, hasAzan: true },
+    ],
+    sunset: times.sunset,
+  };
+}
+
+export function dailyPrayers(
+  position: Position & { timeZoneId?: string },
+  date: Date,
+  settings: PrayerCalculationSettings = defaultPrayerCalculationSettings,
+) {
+  return dailyPrayerSchedule(position, date, settings).prayers;
 }
 
 export function qiblaBearing(position: Position) {

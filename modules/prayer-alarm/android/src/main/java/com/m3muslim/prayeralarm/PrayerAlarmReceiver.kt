@@ -18,6 +18,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
     val now = System.currentTimeMillis()
     if (now - triggerAt > MAX_LATENESS_MILLIS) {
       PrayerTimesWidgetProvider.updateAll(context)
+      PrayerClockWeatherWidgetProvider.updateAll(context)
       return
     }
 
@@ -52,6 +53,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
       else -> android.util.Log.w(TAG, "Ignoring unknown prayer alarm type: ${event.optString("type")}")
     }
     PrayerTimesWidgetProvider.updateAll(context)
+    PrayerClockWeatherWidgetProvider.updateAll(context)
   }
 
   companion object {

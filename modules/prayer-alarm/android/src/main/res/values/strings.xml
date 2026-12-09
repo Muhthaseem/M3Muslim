@@ -1,4 +1,6 @@
 <resources>
-  <string name="prayer_times_widget_label">Pray Watch</string>
-  <string name="prayer_times_widget_description">A prayer schedule and a countdown to the next prayer.</string>
+  <string name="prayer_times_widget_label">Prayer Day Curve</string>
+  <string name="prayer_times_widget_description">A live sun curve, next prayer, and Hijri date for today.</string>
+  <string name="prayer_countdown_widget_label">Prayer Countdown</string>
+  <string name="prayer_countdown_widget_description">Next prayer countdown, day progress, and prayer times.</string>
 </resources>

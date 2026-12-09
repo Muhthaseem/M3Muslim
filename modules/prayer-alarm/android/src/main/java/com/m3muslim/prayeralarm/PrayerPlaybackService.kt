@@ -1,28 +1,56 @@
 package com.m3muslim.prayeralarm
 
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.net.Uri
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
-import android.os.PowerManager
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
-import android.content.pm.ServiceInfo
+import android.view.KeyEvent
+import androidx.core.content.ContextCompat
 
 class PrayerPlaybackService : Service() {
   private var mediaPlayer: MediaPlayer? = null
+  private var mediaSession: MediaSession? = null
   private var vibrator: Vibrator? = null
   private var notificationId = 1
   private var prayer = ""
   private var completed = false
   private var playbackGeneration = 0
+  private var latestStartId = 0
   private var audioFocusRequested = false
   private var audioManager: AudioManager? = null
+  private var hardwareButtonReceiverRegistered = false
+  private var initialRingerMode: Int? = null
+
+  private val hardwareButtonReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      if (completed) return
+      when (intent.action) {
+        Intent.ACTION_SCREEN_OFF,
+        Intent.ACTION_SCREEN_ON,
+        ACTION_VOLUME_CHANGED,
+        ACTION_STREAM_MUTE_CHANGED -> stopPlayback(latestStartId)
+        AudioManager.RINGER_MODE_CHANGED_ACTION -> {
+          if (isInitialStickyBroadcast) return
+          val currentMode = (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.ringerMode
+          if (initialRingerMode != null && currentMode != null && currentMode != initialRingerMode) {
+            stopPlayback(latestStartId)
+          }
+        }
+      }
+    }
+  }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent == null) {
@@ -34,19 +62,20 @@ class PrayerPlaybackService : Service() {
       return START_NOT_STICKY
     }
 
+    latestStartId = startId
     playbackGeneration += 1
     val generation = playbackGeneration
     AlarmNotifications.createChannels(this)
     completed = false
-    stopVibration()
-    mediaPlayer?.release()
-    mediaPlayer = null
-    abandonAudioFocus()
+    cleanupPlaybackResources()
     notificationId = intent.getIntExtra(
       "notificationId",
       PrayerAlarmReceiver.notificationId(intent.getStringExtra("id").orEmpty())
     )
     prayer = intent.getStringExtra("prayer").orEmpty()
+    isPlaying = true
+    registerHardwareButtonReceiver()
+    startMediaSession()
     startPlaybackNotification()
     startVibration(intent)
     startAzan(intent, startId, generation)
@@ -58,11 +87,86 @@ class PrayerPlaybackService : Service() {
   override fun onDestroy() {
     playbackGeneration += 1
     completed = true
-    stopVibration()
-    mediaPlayer?.release()
-    mediaPlayer = null
-    abandonAudioFocus()
+    cleanupPlaybackResources()
     super.onDestroy()
+  }
+
+  private fun registerHardwareButtonReceiver() {
+    if (hardwareButtonReceiverRegistered) return
+    initialRingerMode = (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.ringerMode
+    val filter = IntentFilter().apply {
+      addAction(Intent.ACTION_SCREEN_OFF)
+      addAction(Intent.ACTION_SCREEN_ON)
+      addAction(ACTION_VOLUME_CHANGED)
+      addAction(ACTION_STREAM_MUTE_CHANGED)
+      addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+    }
+    ContextCompat.registerReceiver(
+      this,
+      hardwareButtonReceiver,
+      filter,
+      ContextCompat.RECEIVER_NOT_EXPORTED
+    )
+    hardwareButtonReceiverRegistered = true
+  }
+
+  private fun unregisterHardwareButtonReceiver() {
+    if (!hardwareButtonReceiverRegistered) return
+    try {
+      unregisterReceiver(hardwareButtonReceiver)
+    } catch (_: IllegalArgumentException) {
+      // Receiver was already unregistered.
+    }
+    hardwareButtonReceiverRegistered = false
+    initialRingerMode = null
+  }
+
+  private fun startMediaSession() {
+    releaseMediaSession()
+    val session = MediaSession(this, MEDIA_SESSION_TAG)
+    session.setCallback(object : MediaSession.Callback() {
+      override fun onStop() {
+        stopPlayback(latestStartId)
+      }
+
+      override fun onPause() {
+        stopPlayback(latestStartId)
+      }
+
+      override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+        val keyEvent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+        } else {
+          @Suppress("DEPRECATION")
+          mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+        }
+        if (keyEvent?.action == KeyEvent.ACTION_DOWN) {
+          stopPlayback(latestStartId)
+          return true
+        }
+        return super.onMediaButtonEvent(mediaButtonIntent)
+      }
+    })
+    session.setPlaybackState(
+      PlaybackState.Builder()
+        .setActions(
+          PlaybackState.ACTION_STOP or
+            PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_PLAY_PAUSE
+        )
+        .setState(PlaybackState.STATE_PLAYING, 0L, 1f)
+        .build()
+    )
+    session.isActive = true
+    mediaSession = session
+  }
+
+  private fun releaseMediaSession() {
+    mediaSession?.let { session ->
+      session.isActive = false
+      session.release()
+    }
+    mediaSession = null
   }
 
   private fun startPlaybackNotification() {
@@ -149,11 +253,8 @@ class PrayerPlaybackService : Service() {
   private fun finishPlayback(startId: Int, generation: Int) {
     if (completed || generation != playbackGeneration) return
     completed = true
-    stopVibration()
-    mediaPlayer?.release()
-    mediaPlayer = null
-    abandonAudioFocus()
-    stopForeground(true)
+    cleanupPlaybackResources()
+    stopForeground(STOP_FOREGROUND_REMOVE)
     stopSelf(startId)
   }
 
@@ -161,12 +262,19 @@ class PrayerPlaybackService : Service() {
   private fun stopPlayback(startId: Int) {
     playbackGeneration += 1
     completed = true
+    cleanupPlaybackResources()
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopSelf(startId)
+  }
+
+  private fun cleanupPlaybackResources() {
+    isPlaying = false
+    unregisterHardwareButtonReceiver()
+    releaseMediaSession()
     stopVibration()
     mediaPlayer?.release()
     mediaPlayer = null
     abandonAudioFocus()
-    stopForeground(true)
-    stopSelf(startId)
   }
 
   private fun stopVibration() {
@@ -184,5 +292,19 @@ class PrayerPlaybackService : Service() {
 
   companion object {
     const val ACTION_STOP_PLAYBACK = "com.m3muslim.prayeralarm.STOP_PLAYBACK"
+    private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+    private const val ACTION_STREAM_MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION"
+    private const val MEDIA_SESSION_TAG = "M3MuslimAzan"
+
+    @Volatile
+    var isPlaying: Boolean = false
+      private set
+
+    fun stop(context: Context) {
+      if (!isPlaying) return
+      val stopIntent = Intent(context, PrayerPlaybackService::class.java)
+        .setAction(ACTION_STOP_PLAYBACK)
+      context.startService(stopIntent)
+    }
   }
 }

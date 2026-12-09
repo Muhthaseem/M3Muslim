@@ -16,8 +16,9 @@ class PrayerBootReceiver : BroadcastReceiver() {
     ) {
       AlarmNotifications.createChannels(context)
       PrayerAlarmScheduler.restoreSchedule(context)
-      PrayerTimesWidgetProvider.scheduleRefresh(context)
       PrayerTimesWidgetProvider.updateAll(context)
+      PrayerClockWeatherWidgetProvider.scheduleRefresh(context)
+      PrayerClockWeatherWidgetProvider.updateAll(context)
     }
   }
 }

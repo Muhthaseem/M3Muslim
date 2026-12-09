@@ -4,7 +4,7 @@
     "slug": "m3-muslim",
     "version": "0.1.0",
     "orientation": "portrait",
-    "icon": "./assets/m3-muslim.png",
+    "icon": "./assets/m3-muslim-app-icon.png",
     "plugins": [
       [
         "expo-location",
@@ -33,7 +33,7 @@
     "android": {
       "package": "com.m3muslim.app",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/m3-muslim.png",
+        "foregroundImage": "./assets/m3-muslim-app-icon.png",
         "backgroundColor": "#195134"
       }
     },
