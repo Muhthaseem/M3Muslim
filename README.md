@@ -8,6 +8,8 @@ The app starts with Muslim World League and Standard Asr, and lets users select 
 
 Install Node.js 24.3 or later in the 24.x release line and npm. On Windows, run these commands in PowerShell.
 
+[Android APK build guide](BUILD_GUIDE.md)
+
 ```powershell
 npm.cmd ci
 npm.cmd run typecheck

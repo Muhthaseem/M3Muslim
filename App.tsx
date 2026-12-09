@@ -3,6 +3,7 @@ import {
   Animated,
   AppState,
   Easing,
+  Image,
   Pressable,
   Platform,
   ScrollView,
@@ -1261,9 +1262,11 @@ function Home() {
       >
         <View style={styles.brandRow}>
           <View style={styles.brandIdentity}>
-            <View style={styles.brandMark}>
-              <MaterialCommunityIcons name="mosque" size={24} color="#fff" />
-            </View>
+            <Image
+              source={require('./assets/m3-muslim.png')}
+              style={{ width: 42, height: 42, borderRadius: 12 }}
+              accessible={false}
+            />
             <View>
               <Text style={styles.brand}>M3 Muslim</Text>
               <Text style={styles.brandCaption}>PRAYER · QURAN · QIBLA</Text>
@@ -2181,7 +2184,7 @@ function Home() {
                           { scale: markerScale },
                         ],
                       }]}>
-                        <FontAwesome6 name="kaaba" size={18} color={qiblaAligned ? colors.onAccent : '#fff'} />
+                        <FontAwesome6 name="kaaba" size={18} color={qiblaAligned ? '#D32F2F' : '#fff'} />
                       </Animated.View>
                     </View>
                   </Animated.View>
@@ -2362,8 +2365,6 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   screenMotion: { flex: 1 },
   content: { padding: 20, paddingTop: 16, paddingBottom: 28, gap: 18, width: '100%', maxWidth: 600, alignSelf: 'center' },
   brandIdentity: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  brandMark: { width: 42, height: 42, borderRadius: 15, backgroundColor: '#235341',
-    alignItems: 'center', justifyContent: 'center' },
   brand: { color: '#17352c', fontSize: 17, fontWeight: '800' },
   brandCaption: { color: '#65796d', fontSize: 9, fontWeight: '700', letterSpacing: 1.1, marginTop: 2 },
   brandRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
