@@ -1,6 +1,7 @@
 {
   "name": "m3muslim",
   "version": "0.1.0",
+  "author": "Muhthaseem",
   "private": true,
   "main": "index.ts",
   "scripts": {

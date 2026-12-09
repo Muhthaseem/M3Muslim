@@ -1,4 +1,5 @@
 <resources>
+  <color name="prayer_alarm_bg">#0A120E</color>
   <color name="prayer_widget_gold">#E8AE42</color>
   <color name="prayer_widget_green">#42C58A</color>
   <color name="prayer_widget_secondary">#A1A7A3</color>

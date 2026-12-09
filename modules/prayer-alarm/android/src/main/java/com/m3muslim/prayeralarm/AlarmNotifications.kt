@@ -15,15 +15,17 @@ import androidx.core.app.NotificationCompat
 
 internal object AlarmNotifications {
   const val PRAYER_REMINDERS_CHANNEL = "prayer-reminders"
-  const val AZAN_PLAYBACK_CHANNEL = "azan-playback"
+  const val AZAN_PLAYBACK_CHANNEL = "azan-alarm-alert"
+  private const val LEGACY_AZAN_PLAYBACK_CHANNEL = "azan-playback"
   private const val APP_ICON_ACCENT_COLOR = 0xFF195134.toInt()
   private const val LARGE_ICON_SIZE_PX = 128
 
   fun createChannels(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
+    manager.deleteNotificationChannel(LEGACY_AZAN_PLAYBACK_CHANNEL)
     manager.createNotificationChannel(channel(PRAYER_REMINDERS_CHANNEL, "Prayer reminders", NotificationManager.IMPORTANCE_DEFAULT))
-    manager.createNotificationChannel(channel(AZAN_PLAYBACK_CHANNEL, "Azan playback", NotificationManager.IMPORTANCE_LOW))
+    manager.createNotificationChannel(channel(AZAN_PLAYBACK_CHANNEL, "Azan alarm", NotificationManager.IMPORTANCE_HIGH))
   }
 
   fun showReminder(context: Context, notificationId: Int, title: String, body: String) {
@@ -42,11 +44,24 @@ internal object AlarmNotifications {
     manager(context).notify(notificationId, notification)
   }
 
-  fun playbackNotification(context: Context, notificationId: Int, prayer: String): Notification {
+  fun playbackNotification(
+    context: Context,
+    notificationId: Int,
+    prayer: String,
+    triggerAt: Long,
+    timeZoneId: String?,
+    locationLabel: String?,
+  ): Notification {
     val stopIntent = PendingIntent.getService(
       context,
       notificationId,
       Intent(context, PrayerPlaybackService::class.java).setAction(PrayerPlaybackService.ACTION_STOP_PLAYBACK),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val alarmPendingIntent = PendingIntent.getActivity(
+      context,
+      notificationId + 20_000,
+      PrayerAlarmActivity.createIntent(context, prayer, triggerAt, timeZoneId, locationLabel),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
     return NotificationCompat.Builder(context, AZAN_PLAYBACK_CHANNEL)
@@ -55,12 +70,14 @@ internal object AlarmNotifications {
       .setLargeIcon(appIconBitmap(context))
       .setContentTitle("$prayer prayer time")
       .setContentText("Azan is playing")
-      .setContentIntent(contentIntent(context, notificationId))
+      .setContentIntent(alarmPendingIntent)
+      .setFullScreenIntent(alarmPendingIntent, true)
       .addAction(android.R.drawable.ic_media_pause, "Stop", stopIntent)
       .setCategory(NotificationCompat.CATEGORY_ALARM)
+      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       .setOngoing(true)
       .setOnlyAlertOnce(true)
-      .setPriority(NotificationCompat.PRIORITY_LOW)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
       .build()
   }
 

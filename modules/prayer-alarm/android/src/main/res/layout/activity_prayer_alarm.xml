@@ -1,0 +1,230 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/alarm_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/prayer_alarm_background"
+  android:fitsSystemWindows="true"
+  android:orientation="vertical"
+  android:paddingHorizontal="24dp"
+  android:paddingTop="20dp"
+  android:paddingBottom="24dp">
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <ImageView
+      android:layout_width="22dp"
+      android:layout_height="22dp"
+      android:contentDescription="@null"
+      android:src="@drawable/ic_notification_app"
+      android:tint="#42C58A" />
+
+    <TextView
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="8dp"
+      android:layout_weight="1"
+      android:letterSpacing="0.12"
+      android:text="M3 MUSLIM"
+      android:textColor="#A8B8AF"
+      android:textSize="12sp"
+      android:textStyle="bold" />
+
+    <TextView
+      android:id="@+id/alarm_location"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:background="@drawable/prayer_alarm_time_pill"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:maxWidth="180dp"
+      android:paddingHorizontal="12dp"
+      android:paddingVertical="5dp"
+      android:textColor="#DCE6DF"
+      android:textSize="12sp"
+      android:textStyle="bold"
+      android:visibility="gone" />
+  </LinearLayout>
+
+  <ScrollView
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:fillViewport="true"
+    android:overScrollMode="never"
+    android:scrollbars="none">
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_horizontal"
+      android:orientation="vertical"
+      android:paddingVertical="12dp">
+
+      <TextView
+        android:id="@+id/alarm_current_clock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:fontFeatureSettings="tnum"
+        android:textColor="#F4F5F4"
+        android:textSize="32sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/alarm_date_line"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:textColor="#91A399"
+        android:textSize="13sp" />
+
+      <FrameLayout
+        android:id="@+id/alarm_emblem_container"
+        android:layout_width="184dp"
+        android:layout_height="184dp"
+        android:layout_marginTop="14dp"
+        android:layout_marginBottom="8dp">
+
+        <com.m3muslim.prayeralarm.PrayerPulseView
+          android:id="@+id/alarm_pulse_view"
+          android:layout_width="match_parent"
+          android:layout_height="match_parent" />
+
+        <FrameLayout
+          android:id="@+id/alarm_emblem_circle"
+          android:layout_width="80dp"
+          android:layout_height="80dp"
+          android:layout_gravity="center"
+          android:background="@drawable/prayer_alarm_emblem_bg">
+
+          <ImageView
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_gravity="center"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_notification_app"
+            android:tint="#FFFFFF" />
+        </FrameLayout>
+      </FrameLayout>
+
+      <TextView
+        android:id="@+id/alarm_eyebrow"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:letterSpacing="0.16"
+        android:text="IT'S TIME FOR"
+        android:textColor="#42C58A"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/alarm_prayer_name"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:textColor="#F4F5F4"
+        android:textSize="48sp"
+        android:textStyle="bold" />
+
+      <LinearLayout
+        android:id="@+id/alarm_prayer_time_pill"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/prayer_alarm_time_pill"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="18dp"
+        android:paddingVertical="8dp">
+
+        <TextView
+          android:id="@+id/alarm_prayer_time_label"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:text="Azan time  ·  "
+          android:textColor="#A1B1A8"
+          android:textSize="14sp" />
+
+        <TextView
+          android:id="@+id/alarm_prayer_time"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:fontFeatureSettings="tnum"
+          android:textColor="#E8AE42"
+          android:textSize="19sp"
+          android:textStyle="bold" />
+      </LinearLayout>
+
+      <LinearLayout
+        android:id="@+id/alarm_quote_card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="22dp"
+        android:background="@drawable/prayer_alarm_quote_card"
+        android:orientation="vertical"
+        android:padding="18dp">
+
+        <TextView
+          android:id="@+id/alarm_quote_badge"
+          android:layout_width="wrap_content"
+          android:layout_height="wrap_content"
+          android:letterSpacing="0.12"
+          android:text="QURAN"
+          android:textColor="#42C58A"
+          android:textSize="11sp"
+          android:textStyle="bold" />
+
+        <TextView
+          android:id="@+id/alarm_quote_text"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="8dp"
+          android:lineSpacingExtra="4dp"
+          android:textColor="#EBF0EC"
+          android:textSize="15sp" />
+
+        <TextView
+          android:id="@+id/alarm_quote_source"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="10dp"
+          android:textColor="#91A399"
+          android:textSize="12sp"
+          android:textStyle="bold" />
+      </LinearLayout>
+    </LinearLayout>
+  </ScrollView>
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="12dp"
+    android:gravity="center_horizontal"
+    android:orientation="vertical">
+
+    <Button
+      android:id="@+id/alarm_stop_button"
+      android:layout_width="match_parent"
+      android:layout_height="58dp"
+      android:background="@drawable/prayer_alarm_stop_button"
+      android:stateListAnimator="@null"
+      android:text="Stop Azan"
+      android:textAllCaps="false"
+      android:textColor="#FFFFFF"
+      android:textSize="17sp"
+      android:textStyle="bold" />
+
+    <TextView
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="10dp"
+      android:text="Press Volume or Power button to stop"
+      android:textColor="#7D8E84"
+      android:textSize="12sp" />
+  </LinearLayout>
+</LinearLayout>

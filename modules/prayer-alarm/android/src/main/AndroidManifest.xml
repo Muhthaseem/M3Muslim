@@ -5,8 +5,20 @@
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
   <application>
+    <activity
+      android:name="com.m3muslim.prayeralarm.PrayerAlarmActivity"
+      android:excludeFromRecents="true"
+      android:exported="false"
+      android:launchMode="singleTop"
+      android:screenOrientation="portrait"
+      android:showOnLockScreen="true"
+      android:showWhenLocked="true"
+      android:taskAffinity=""
+      android:theme="@style/PrayerAlarmTheme"
+      android:turnScreenOn="true" />
     <service
       android:name="com.m3muslim.prayeralarm.PrayerPlaybackService"
       android:exported="false"

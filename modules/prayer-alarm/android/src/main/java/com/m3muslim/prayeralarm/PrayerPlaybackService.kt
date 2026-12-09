@@ -1,5 +1,6 @@
 package com.m3muslim.prayeralarm
 
+import android.app.NotificationManager
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -14,6 +15,7 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.KeyEvent
@@ -25,6 +27,9 @@ class PrayerPlaybackService : Service() {
   private var vibrator: Vibrator? = null
   private var notificationId = 1
   private var prayer = ""
+  private var triggerAt = 0L
+  private var timeZoneId: String? = null
+  private var locationLabel: String? = null
   private var completed = false
   private var playbackGeneration = 0
   private var latestStartId = 0
@@ -32,15 +37,21 @@ class PrayerPlaybackService : Service() {
   private var audioManager: AudioManager? = null
   private var hardwareButtonReceiverRegistered = false
   private var initialRingerMode: Int? = null
+  private var ignoreScreenOnUntilElapsedMs = 0L
 
   private val hardwareButtonReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       if (completed) return
       when (intent.action) {
         Intent.ACTION_SCREEN_OFF,
-        Intent.ACTION_SCREEN_ON,
         ACTION_VOLUME_CHANGED,
         ACTION_STREAM_MUTE_CHANGED -> stopPlayback(latestStartId)
+        Intent.ACTION_SCREEN_ON -> {
+          if (SystemClock.elapsedRealtime() < ignoreScreenOnUntilElapsedMs) {
+            return
+          }
+          stopPlayback(latestStartId)
+        }
         AudioManager.RINGER_MODE_CHANGED_ACTION -> {
           if (isInitialStickyBroadcast) return
           val currentMode = (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.ringerMode
@@ -73,10 +84,30 @@ class PrayerPlaybackService : Service() {
       PrayerAlarmReceiver.notificationId(intent.getStringExtra("id").orEmpty())
     )
     prayer = intent.getStringExtra("prayer").orEmpty()
+    triggerAt = intent.getLongExtra(PrayerAlarmActivity.EXTRA_TRIGGER_AT, 0L)
+      .takeIf { it > 0L }
+      ?: System.currentTimeMillis()
+    timeZoneId = intent.getStringExtra(PrayerAlarmActivity.EXTRA_TIME_ZONE_ID)
+    locationLabel = intent.getStringExtra(PrayerAlarmActivity.EXTRA_LOCATION_LABEL)
+
+    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    val wasScreenInteractive = powerManager?.isInteractive ?: true
+    val fullScreenAllowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() ?: true
+    } else {
+      true
+    }
+    ignoreScreenOnUntilElapsedMs = if (!wasScreenInteractive && fullScreenAllowed) {
+      SystemClock.elapsedRealtime() + ALARM_SCREEN_WAKE_GRACE_MS
+    } else {
+      0L
+    }
+
     isPlaying = true
     registerHardwareButtonReceiver()
     startMediaSession()
     startPlaybackNotification()
+    launchAlarmScreen()
     startVibration(intent)
     startAzan(intent, startId, generation)
     return START_NOT_STICKY
@@ -170,7 +201,14 @@ class PrayerPlaybackService : Service() {
   }
 
   private fun startPlaybackNotification() {
-    val notification = AlarmNotifications.playbackNotification(this, notificationId, prayer)
+    val notification = AlarmNotifications.playbackNotification(
+      this,
+      notificationId,
+      prayer,
+      triggerAt,
+      timeZoneId,
+      locationLabel
+    )
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       startForeground(
         notificationId,
@@ -179,6 +217,22 @@ class PrayerPlaybackService : Service() {
       )
     } else {
       startForeground(notificationId, notification)
+    }
+  }
+
+  private fun launchAlarmScreen() {
+    try {
+      startActivity(
+        PrayerAlarmActivity.createIntent(
+          this,
+          prayer,
+          triggerAt,
+          timeZoneId,
+          locationLabel
+        )
+      )
+    } catch (_: Exception) {
+      // Background activity start may be deferred to the notification fullScreenIntent.
     }
   }
 
@@ -268,13 +322,18 @@ class PrayerPlaybackService : Service() {
   }
 
   private fun cleanupPlaybackResources() {
+    val wasPlaying = isPlaying
     isPlaying = false
+    ignoreScreenOnUntilElapsedMs = 0L
     unregisterHardwareButtonReceiver()
     releaseMediaSession()
     stopVibration()
     mediaPlayer?.release()
     mediaPlayer = null
     abandonAudioFocus()
+    if (wasPlaying) {
+      sendBroadcast(Intent(ACTION_PLAYBACK_ENDED).setPackage(packageName))
+    }
   }
 
   private fun stopVibration() {
@@ -292,9 +351,11 @@ class PrayerPlaybackService : Service() {
 
   companion object {
     const val ACTION_STOP_PLAYBACK = "com.m3muslim.prayeralarm.STOP_PLAYBACK"
+    const val ACTION_PLAYBACK_ENDED = "com.m3muslim.prayeralarm.PLAYBACK_ENDED"
     private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
     private const val ACTION_STREAM_MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION"
     private const val MEDIA_SESSION_TAG = "M3MuslimAzan"
+    private const val ALARM_SCREEN_WAKE_GRACE_MS = 2500L
 
     @Volatile
     var isPlaying: Boolean = false

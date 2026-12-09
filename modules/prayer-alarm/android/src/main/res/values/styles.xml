@@ -1,4 +1,11 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
+  <style name="PrayerAlarmTheme" parent="android:Theme.Material.NoActionBar">
+    <item name="android:windowBackground">@color/prayer_alarm_bg</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+    <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="o_mr1">shortEdges</item>
+  </style>
   <style name="PrayerWidgetTimeLabel">
     <item name="android:layout_width">wrap_content</item>
     <item name="android:layout_height">wrap_content</item>

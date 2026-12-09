@@ -1,6 +1,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { withAppBuildGradle, withDangerousMod, withMainActivity } = require('@expo/config-plugins');
+const {
+  withAndroidColors,
+  withAndroidStyles,
+  withAppBuildGradle,
+  withDangerousMod,
+  withMainActivity,
+} = require('@expo/config-plugins');
 
 const audioFiles = [
   ['Azan by Abdullah Al-Zaili Mosque Al-Furqan Jeddah(MP3_320K).mp3', 'azan_classic.mp3'],
@@ -100,9 +106,42 @@ function withPhysicalButtonAzanStop(config) {
   });
 }
 
+function withEmeraldSplash(config) {
+  config = withAndroidColors(config, (modConfig) => {
+    const colors = modConfig.modResults.resources.color ?? [];
+    const existing = colors.find((item) => item.$?.name === 'splashscreen_background');
+    if (existing) {
+      existing._ = '#0C1510';
+    } else {
+      colors.push({ $: { name: 'splashscreen_background' }, _: '#0C1510' });
+    }
+    modConfig.modResults.resources.color = colors;
+    return modConfig;
+  });
+
+  config = withAndroidStyles(config, (modConfig) => {
+    const styles = modConfig.modResults.resources.style ?? [];
+    const splashStyle = styles.find((item) => item.$?.name === 'Theme.App.SplashScreen');
+    if (splashStyle) {
+      splashStyle.item = splashStyle.item ?? [];
+      const bgItem = splashStyle.item.find((item) => item.$?.name === 'android:windowBackground');
+      if (bgItem) {
+        bgItem._ = '@drawable/splash_background';
+      } else {
+        splashStyle.item.push({ $: { name: 'android:windowBackground' }, _: '@drawable/splash_background' });
+      }
+    }
+    modConfig.modResults.resources.style = styles;
+    return modConfig;
+  });
+
+  return config;
+}
+
 module.exports = function withPrayerAlarm(config) {
   config = withWindowsShortCmakePaths(config);
   config = withPhysicalButtonAzanStop(config);
+  config = withEmeraldSplash(config);
   return withDangerousMod(config, [
     'android',
     async (modConfig) => {
@@ -117,6 +156,33 @@ module.exports = function withPrayerAlarm(config) {
         }
         fs.copyFileSync(source, path.join(rawDirectory, targetName));
       }
+
+      const drawableDirectory = path.join(
+        modConfig.modRequest.platformProjectRoot,
+        'app',
+        'src',
+        'main',
+        'res',
+        'drawable',
+      );
+      fs.mkdirSync(drawableDirectory, { recursive: true });
+      fs.writeFileSync(
+        path.join(drawableDirectory, 'splash_background.xml'),
+        [
+          '<?xml version="1.0" encoding="utf-8"?>',
+          '<layer-list xmlns:android="http://schemas.android.com/apk/res/android">',
+          '  <item>',
+          '    <color android:color="@color/splashscreen_background" />',
+          '  </item>',
+          '  <item',
+          '    android:width="84dp"',
+          '    android:height="84dp"',
+          '    android:drawable="@drawable/ic_notification_app"',
+          '    android:gravity="center" />',
+          '</layer-list>',
+          '',
+        ].join('\n'),
+      );
 
       return modConfig;
     },

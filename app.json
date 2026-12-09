@@ -2,9 +2,15 @@
   "expo": {
     "name": "M3 Muslim",
     "slug": "m3-muslim",
+    "description": "Offline prayer times, scheduled Azan alerts, Qibla compass, and Quran companion developed by Muhthaseem.",
     "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/m3-muslim-app-icon.png",
+    "splash": {
+      "image": "./assets/m3-muslim-app-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0C1510"
+    },
     "plugins": [
       [
         "expo-location",

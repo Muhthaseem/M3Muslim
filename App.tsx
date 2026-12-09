@@ -47,8 +47,10 @@ import {
 import { AZAN_AUDIO_SOURCES } from './src/azanAudio';
 import { buildPrayerAlarmSchedule, getVibrationPattern } from './src/prayerAlarm';
 import {
+  canUseFullScreenIntent,
   ensurePrayerAlarmChannels,
   prayerAlarmNativeAvailable,
+  requestFullScreenIntentAccess,
   requestPrayerWidgetPin,
   requestPrayerCountdownWidgetPin,
   replaceNativePrayerAlarmSchedule,
@@ -56,6 +58,8 @@ import {
 } from './src/prayerAlarmNative';
 import { buildPrayerWidgetData } from './src/prayerWidget';
 import { loadThemePreference, saveThemePreference, type ThemeMode } from './src/theme';
+import { SplashScreen } from './src/SplashScreen';
+import appConfig from './app.json';
 import {
   addCalendarDays,
   dateInTimeZone,
@@ -198,6 +202,7 @@ function countryFlag(code?: string) {
 
 function Home() {
   const [tab, setTab] = useState<(typeof tabs)[number]>('Prayers');
+  const [splashVisible, setSplashVisible] = useState(true);
   const [themeMode, setThemeMode] = useState<ThemeMode>('dark');
   const [themeLoaded, setThemeLoaded] = useState(false);
   const [themeMessage, setThemeMessage] = useState('');
@@ -207,6 +212,7 @@ function Home() {
   const [notificationMessage, setNotificationMessage] = useState('');
   const [widgetMessage, setWidgetMessage] = useState('');
   const [exactAlarmAllowed, setExactAlarmAllowed] = useState(false);
+  const [fullScreenAlarmAllowed, setFullScreenAlarmAllowed] = useState(true);
   const [heading, setHeading] = useState<number>();
   const [headingAccuracy, setHeadingAccuracy] = useState<number>();
   const [physicalLocation, setPhysicalLocation] = useState<Position>();
@@ -612,6 +618,11 @@ function Home() {
   useEffect(() => {
     if (Platform.OS !== 'android' || !foreground || !prayerAlarmNativeAvailable) return;
     let active = true;
+    try {
+      setFullScreenAlarmAllowed(canUseFullScreenIntent());
+    } catch (error) {
+      console.error('Failed to check full-screen alarm access.', error);
+    }
     Notifications.getExactAlarmPermissionsAsync()
       .then((permission) => {
         if (active) setExactAlarmAllowed(permission.granted);
@@ -1043,6 +1054,15 @@ function Home() {
     }
   }
 
+  function requestFullScreenAlarmAccess() {
+    try {
+      requestFullScreenIntentAccess();
+    } catch (error) {
+      console.error('Failed to open full-screen alarm access settings.', error);
+      setNotificationMessage('Full-screen alarm settings could not be opened. Check Android app settings.');
+    }
+  }
+
   function stopAzanPreview() {
     if (!activeAzanPreview.current) return;
     activeAzanPreview.current = null;
@@ -1269,15 +1289,16 @@ function Home() {
   };
 
   return (
-    <SafeAreaView
-      style={[styles.page, { backgroundColor: 'transparent' }]}
-      onTouchStart={stopAzanPreview}
-    >
-      <Animated.View
-        pointerEvents="none"
-        style={[StyleSheet.absoluteFill, { backgroundColor: pageBackgroundColor }]}
-      />
-      <StatusBar barStyle={themeMode === 'dark' ? 'light-content' : 'dark-content'} />
+    <View style={styles.appRoot}>
+      <SafeAreaView
+        style={[styles.page, { backgroundColor: 'transparent' }]}
+        onTouchStart={stopAzanPreview}
+      >
+        <Animated.View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: pageBackgroundColor }]}
+        />
+        <StatusBar barStyle={splashVisible || themeMode === 'dark' ? 'light-content' : 'dark-content'} />
       <Animated.ScrollView
         style={[styles.screenMotion, {
           opacity: screenContentOpacity,
@@ -1602,22 +1623,28 @@ function Home() {
               )}
               <View style={styles.alertAccessCard}>
                 <MaterialCommunityIcons
-                  name={prayerAlarmNativeAvailable && exactAlarmAllowed ? 'check-circle-outline' : 'alarm'}
+                  name={prayerAlarmNativeAvailable && exactAlarmAllowed && fullScreenAlarmAllowed
+                    ? 'check-circle-outline'
+                    : 'alarm'}
                   size={21}
-                  color={prayerAlarmNativeAvailable && exactAlarmAllowed ? colors.accent : colors.warning}
+                  color={prayerAlarmNativeAvailable && exactAlarmAllowed && fullScreenAlarmAllowed
+                    ? colors.accent
+                    : colors.warning}
                 />
                 <View style={styles.alertAccessCopy}>
                   <Text style={styles.alertAccessTitle}>
-                    {prayerAlarmNativeAvailable && exactAlarmAllowed
+                    {prayerAlarmNativeAvailable && exactAlarmAllowed && fullScreenAlarmAllowed
                       ? 'Scheduled Azan alerts are ready'
                       : 'Background Azan alerts'}
                   </Text>
                   <Text style={styles.alertAccessDescription}>
                     {!prayerAlarmNativeAvailable
                       ? 'Expo Go can show reminders, but automatic Azan playback and custom vibration require an Android development build.'
-                      : exactAlarmAllowed
-                        ? 'Reminders and Azan are scheduled for enabled prayers.'
-                        : 'Allow exact alarms so Android can start Azan on time.'}
+                      : !exactAlarmAllowed
+                        ? 'Allow exact alarms so Android can start Azan on time.'
+                        : !fullScreenAlarmAllowed
+                          ? 'Allow full-screen alarms so the Azan screen opens even when your phone is locked.'
+                          : 'Reminders and Azan are scheduled for enabled prayers.'}
                   </Text>
                   {prayerAlarmNativeAvailable && !exactAlarmAllowed && (
                     <Pressable
@@ -1626,6 +1653,15 @@ function Home() {
                       style={styles.exactAlarmButton}
                     >
                       <Text style={styles.exactAlarmButtonText}>Allow exact alarms</Text>
+                    </Pressable>
+                  )}
+                  {prayerAlarmNativeAvailable && exactAlarmAllowed && !fullScreenAlarmAllowed && (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={requestFullScreenAlarmAccess}
+                      style={styles.exactAlarmButton}
+                    >
+                      <Text style={styles.exactAlarmButtonText}>Allow full-screen alarms</Text>
                     </Pressable>
                   )}
                 </View>
@@ -1860,6 +1896,46 @@ function Home() {
                       {vibrationPreviewMessage}
                     </Text>
                   )}
+                </View>
+              </View>
+            </View>
+            <View style={styles.card}>
+              <View style={styles.sectionHeading}>
+                <View style={styles.sectionIcon}>
+                  <MaterialCommunityIcons name="information-outline" size={20} color={colors.accent} />
+                </View>
+                <View style={styles.sectionTitleBlock}>
+                  <Text style={styles.label}>App details</Text>
+                  <Text style={styles.sectionDescription}>About M3 Muslim and developer credits.</Text>
+                </View>
+              </View>
+              <View style={styles.aboutAppHeader}>
+                <Image
+                  source={require('./assets/m3-muslim-app-icon.png')}
+                  style={{ width: 46, height: 46, borderRadius: 13 }}
+                  accessible={false}
+                />
+                <View style={styles.aboutAppCopy}>
+                  <Text style={styles.label}>{appConfig.expo.name}</Text>
+                  <Text style={styles.sectionDescription}>
+                    Version {appConfig.expo.version} · Offline prayer times, Azan alerts & Qibla
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.aboutDetailList}>
+                <View style={styles.aboutDetailRow}>
+                  <Text style={styles.aboutDetailLabel}>Developer</Text>
+                  <Text style={styles.aboutDetailHighlight}>Muhthaseem</Text>
+                </View>
+                <View style={styles.sectionDivider} />
+                <View style={styles.aboutDetailRow}>
+                  <Text style={styles.aboutDetailLabel}>Package</Text>
+                  <Text style={styles.aboutDetailValue}>{appConfig.expo.android.package}</Text>
+                </View>
+                <View style={styles.sectionDivider} />
+                <View style={styles.aboutDetailRow}>
+                  <Text style={styles.aboutDetailLabel}>Privacy</Text>
+                  <Text style={styles.aboutDetailValue}>On-device & offline · No account</Text>
                 </View>
               </View>
             </View>
@@ -2282,7 +2358,15 @@ function Home() {
           );
         })}
       </Animated.View>
-    </SafeAreaView>
+      </SafeAreaView>
+      {splashVisible && (
+        <SplashScreen
+          ready={themeLoaded && azanLoaded && calculationLoaded}
+          version={appConfig.expo.version}
+          onFinish={() => setSplashVisible(false)}
+        />
+      )}
+    </View>
   );
 }
 
@@ -2380,6 +2464,7 @@ function DroppingCountdownCharacter({
 type AppStyleDefinition = ViewStyle & TextStyle;
 
 const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
+  appRoot: { flex: 1 },
   page: { flex: 1, backgroundColor: '#f1f5ef' },
   screenMotion: { flex: 1 },
   content: { padding: 20, paddingTop: 16, paddingBottom: 28, gap: 18, width: '100%', maxWidth: 600, alignSelf: 'center' },
@@ -2775,6 +2860,27 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   tabLabel: { color: '#718278', fontSize: 12, fontWeight: '600' },
   selected: { backgroundColor: '#e5f0e5' },
   selectedTabLabel: { color: '#235341', fontWeight: '800' },
+  aboutAppHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  aboutAppCopy: { flex: 1, gap: 3 },
+  aboutDetailList: {
+    backgroundColor: '#f5f8f4',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#e5ece4',
+    gap: 2,
+  },
+  aboutDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 8,
+  },
+  aboutDetailLabel: { color: '#718278', fontSize: 13, fontWeight: '600' },
+  aboutDetailValue: { color: '#17352c', fontSize: 13, fontWeight: '600', textAlign: 'right', flexShrink: 1 },
+  aboutDetailHighlight: { color: '#235341', fontSize: 14, fontWeight: '800', textAlign: 'right' },
 };
 
 const darkBackgroundColors: Record<string, string> = {

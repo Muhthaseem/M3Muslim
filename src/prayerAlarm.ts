@@ -20,6 +20,8 @@ export type PrayerAlarmEvent = {
   volume: number;
   vibrationEnabled: boolean;
   vibrationPattern: number[];
+  timeZoneId?: string;
+  locationLabel?: string;
 };
 
 const vibrationPatterns = {
@@ -45,7 +47,7 @@ const dateKey = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 export function buildPrayerAlarmSchedule(
-  position: Position & { timeZoneId?: string },
+  position: Position & { timeZoneId?: string; placeName?: string },
   settings: AzanSettings,
   now: Date,
   days = 30,
@@ -55,6 +57,7 @@ export function buildPrayerAlarmSchedule(
   const today = position.timeZoneId
     ? dateInTimeZone(now, position.timeZoneId)
     : new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
+  const locationLabel = position.placeName?.trim() || undefined;
 
   for (let dayOffset = 0; dayOffset < days; dayOffset += 1) {
     const date = addCalendarDays(today, dayOffset);
@@ -69,6 +72,8 @@ export function buildPrayerAlarmSchedule(
         volume: setting.volume / 100,
         vibrationEnabled: setting.vibrationEnabled,
         vibrationPattern: getVibrationPattern(setting.vibrationPattern),
+        timeZoneId: position.timeZoneId,
+        locationLabel,
       };
       const prayerTime = prayer.time.getTime();
       const reminderAt = prayerTime - setting.reminderMinutesBefore * 60_000;

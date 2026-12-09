@@ -8,6 +8,8 @@ type PrayerAlarmNativeModule = {
   updatePrayerWidget: (data: string) => Promise<void>;
   requestWidgetPin: (automatic: boolean) => boolean;
   requestPrayerCountdownWidgetPin: (automatic: boolean) => boolean;
+  canUseFullScreenIntent?: () => boolean;
+  requestFullScreenIntentAccess?: () => boolean;
 };
 
 const nativeModule = requireOptionalNativeModule<PrayerAlarmNativeModule>('M3MuslimPrayerAlarm');
@@ -36,4 +38,12 @@ export function requestPrayerWidgetPin(automatic = true) {
 
 export function requestPrayerCountdownWidgetPin(automatic = false) {
   return nativeModule?.requestPrayerCountdownWidgetPin(automatic) ?? false;
+}
+
+export function canUseFullScreenIntent() {
+  return nativeModule?.canUseFullScreenIntent?.() ?? true;
+}
+
+export function requestFullScreenIntentAccess() {
+  return nativeModule?.requestFullScreenIntentAccess?.() ?? false;
 }

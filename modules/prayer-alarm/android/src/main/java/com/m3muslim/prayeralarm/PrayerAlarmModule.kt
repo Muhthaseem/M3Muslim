@@ -1,5 +1,10 @@
 package com.m3muslim.prayeralarm
 
+import android.app.NotificationManager
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -28,6 +33,26 @@ class PrayerAlarmModule : Module() {
 
     Function("requestPrayerCountdownWidgetPin") { automatic: Boolean ->
       PrayerClockWeatherWidgetProvider.requestPin(context, automatic)
+    }
+
+    Function("canUseFullScreenIntent") {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() ?: true
+      } else {
+        true
+      }
+    }
+
+    Function("requestFullScreenIntentAccess") {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        return@Function false
+      }
+      val intent = Intent(
+        Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+        Uri.parse("package:${context.packageName}")
+      ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(intent)
+      true
     }
   }
 }

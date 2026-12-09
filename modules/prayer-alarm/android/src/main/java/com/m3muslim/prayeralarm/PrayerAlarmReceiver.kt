@@ -43,6 +43,9 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
           putExtra("vibrationPattern", event.optJSONArray("vibrationPattern").toLongArray())
           putExtra("notificationId", notificationId)
           putExtra("prayer", prayer)
+          putExtra(PrayerAlarmActivity.EXTRA_TRIGGER_AT, triggerAt)
+          putExtra(PrayerAlarmActivity.EXTRA_TIME_ZONE_ID, event.optString("timeZoneId"))
+          putExtra(PrayerAlarmActivity.EXTRA_LOCATION_LABEL, event.optString("locationLabel"))
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
           ContextCompat.startForegroundService(context, serviceIntent)
