@@ -2,197 +2,165 @@ package com.m3muslim.prayeralarm
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
 import android.graphics.Typeface
 import org.json.JSONObject
-import java.util.Locale
+import java.util.Calendar
+import java.util.TimeZone
 import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.sin
 
 internal object PrayerTimelineChart {
   private const val WIDTH = 480
-  private const val HEIGHT = 210
-  private const val LEFT = 16f
-  private const val RIGHT = 464f
-  private const val BASELINE = 145f
-  private const val ARC_HEIGHT = 105f
-  private const val GREEN = 0xFF42C58A.toInt()
-  private const val MUTED = 0xFF737C77.toInt()
-  private const val SUNRISE = 0xFFE9B85C.toInt()
+  private const val HEIGHT = 136
+  private const val LEFT = 12f
+  private const val RIGHT = 468f
+  private const val HORIZON = 88f
+  private const val PEAK = 13f
+  private const val MINT = 0xFF8FE5B8.toInt()
+  private const val GOLD = 0xFFF1CD83.toInt()
+  private const val MUTED = 0xFFAAC0B5.toInt()
+  private const val TRACK = 0xFF688678.toInt()
 
-  private data class Event(
-    val key: String,
-    val label: String?,
-    val timestamp: Long,
-  )
+  private val eventNames = setOf("Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha")
 
-  fun render(daySchedule: JSONObject?, now: Long, nextPrayer: Pair<String, Long>?): Bitmap {
-    val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    val prayers = daySchedule?.optJSONArray("prayers") ?: return bitmap
+  private data class Event(val name: String, val time: Long)
+
+  fun render(
+    daySchedule: JSONObject?,
+    now: Long,
+    nextPrayer: Pair<String, Long>?,
+    timeZone: TimeZone
+  ): Bitmap? {
+    val prayers = daySchedule?.optJSONArray("prayers") ?: return null
+    val calendar = Calendar.getInstance(timeZone).apply {
+      timeInMillis = now
+      set(Calendar.HOUR_OF_DAY, 0)
+      set(Calendar.MINUTE, 0)
+      set(Calendar.SECOND, 0)
+      set(Calendar.MILLISECOND, 0)
+    }
+    val dayStart = calendar.timeInMillis
+    calendar.add(Calendar.DATE, 1)
+    val dayEnd = calendar.timeInMillis
     val events = (0 until prayers.length()).mapNotNull { index ->
       val prayer = prayers.optJSONObject(index) ?: return@mapNotNull null
-      val key = prayer.optString("key").lowercase(Locale.ROOT)
-      val label = when (key) {
-        "fajr" -> "FJR"
-        "dhuhr" -> "DHR"
-        "asr" -> "ASR"
-        "maghrib" -> "MGB"
-        "isha" -> "ISH"
-        else -> null
-      }
-      if (key !in setOf("fajr", "sunrise", "dhuhr", "asr", "maghrib", "isha")) {
-        return@mapNotNull null
-      }
-      Event(key, label, prayer.optLong("triggerAt"))
-    }.sortedBy(Event::timestamp)
-    val fajr = events.firstOrNull { it.key == "fajr" } ?: return bitmap
-    val sunrise = events.firstOrNull { it.key == "sunrise" } ?: return bitmap
-    val dhuhr = events.firstOrNull { it.key == "dhuhr" } ?: return bitmap
-    val maghrib = events.firstOrNull { it.key == "maghrib" } ?: return bitmap
-    val isha = events.firstOrNull { it.key == "isha" } ?: return bitmap
-    val sunset = daySchedule.optLong("sunsetAt")
-      .takeIf { it > dhuhr.timestamp && it < isha.timestamp }
-      ?: maghrib.timestamp
-    if (sunset <= dhuhr.timestamp || isha.timestamp <= fajr.timestamp) return bitmap
+      val name = prayer.optString("key")
+      val time = prayer.optLong("triggerAt")
+      if (name in eventNames && time in dayStart until dayEnd) Event(name, time) else null
+    }.sortedBy(Event::time).distinctBy(Event::name)
 
-    fun xAt(timestamp: Long): Float =
-      LEFT + ((timestamp - fajr.timestamp).toFloat() / (isha.timestamp - fajr.timestamp)) *
-        (RIGHT - LEFT)
+    val sunrise = events.firstOrNull { it.name == "Sunrise" }?.time ?: return null
+    val sunset = daySchedule.optLong("sunsetAt").takeIf { it in (sunrise + 1) until dayEnd }
+      ?: events.firstOrNull { it.name == "Maghrib" && it.time > sunrise }?.time
+      ?: return null
 
-    fun yAt(timestamp: Long): Float {
-      val time = timestamp.coerceIn(fajr.timestamp, isha.timestamp)
-      return when {
-        time <= sunrise.timestamp -> {
-          val progress = (time - fajr.timestamp).toFloat() /
-            (sunrise.timestamp - fajr.timestamp).coerceAtLeast(1L)
-          BASELINE + 8f - 8f * progress.coerceIn(0f, 1f)
-        }
-        time <= dhuhr.timestamp -> {
-          val progress = (time - sunrise.timestamp).toFloat() /
-            (dhuhr.timestamp - sunrise.timestamp).coerceAtLeast(1L)
-          BASELINE - ARC_HEIGHT * sin(progress.coerceIn(0f, 1f) * PI.toFloat() / 2f)
-        }
-        time <= sunset -> {
-          val progress = (time - dhuhr.timestamp).toFloat() /
-            (sunset - dhuhr.timestamp).coerceAtLeast(1L)
-          BASELINE - ARC_HEIGHT * cos(progress.coerceIn(0f, 1f) * PI.toFloat() / 2f)
-        }
-        else -> {
-          val progress = (time - sunset).toFloat() /
-            (isha.timestamp - sunset).coerceAtLeast(1L)
-          BASELINE + 8f * progress.coerceIn(0f, 1f)
-        }
+    fun xAt(time: Long): Float =
+      LEFT + (RIGHT - LEFT) * ((time - dayStart).toFloat() / (dayEnd - dayStart))
+
+    fun yAt(time: Long): Float {
+      if (time !in sunrise..sunset) return HORIZON
+      val daylight = (time - sunrise).toDouble() / (sunset - sunrise)
+      return HORIZON - (HORIZON - PEAK) * sin(PI * daylight).toFloat()
+    }
+
+    val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+    paint.color = 0xFF364E43.toInt()
+    paint.strokeWidth = 1.5f
+    canvas.drawLine(LEFT, HORIZON, RIGHT, HORIZON, paint)
+
+    fun curve(start: Long, end: Long) = Path().apply {
+      moveTo(xAt(start), yAt(start))
+      for (sample in 1..72) {
+        val time = start + (end - start) * sample / 72
+        lineTo(xAt(time), yAt(time))
       }
     }
 
-    val baselinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = 0xFF34413B.toInt()
-      strokeWidth = 1.5f
-    }
-    canvas.drawLine(LEFT, BASELINE, RIGHT, BASELINE, baselinePaint)
-
-    val currentTime = now.coerceIn(fajr.timestamp, isha.timestamp)
-    val solidPath = createCurve(fajr.timestamp, currentTime, ::xAt, ::yAt)
-    val fillPath = Path(solidPath).apply {
-      lineTo(xAt(currentTime), BASELINE)
-      lineTo(xAt(fajr.timestamp), BASELINE)
+    val daylightPath = curve(sunrise, sunset)
+    val fill = Path(daylightPath).apply {
+      lineTo(xAt(sunset), HORIZON)
+      lineTo(xAt(sunrise), HORIZON)
       close()
     }
-    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      style = Paint.Style.FILL
-      shader = LinearGradient(
-        0f,
-        BASELINE - ARC_HEIGHT,
-        0f,
-        BASELINE,
-        0x5542C58A,
-        0x0042C58A,
-        Shader.TileMode.CLAMP
-      )
-    }
-    canvas.drawPath(fillPath, fillPaint)
-    drawPath(canvas, solidPath, GREEN, dashed = false)
-    if (currentTime < isha.timestamp) {
-      drawPath(
-        canvas,
-        createCurve(currentTime, isha.timestamp, ::xAt, ::yAt),
-        MUTED,
-        dashed = true
-      )
-    }
+    paint.shader = LinearGradient(
+      0f, PEAK, 0f, HORIZON, 0x448FE5B8, 0x048FE5B8, Shader.TileMode.CLAMP
+    )
+    canvas.drawPath(fill, paint)
+    paint.shader = null
 
-    val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = 0xFF8F9993.toInt()
+    val current = now.coerceIn(dayStart, dayEnd)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 2.5f
+    paint.color = TRACK
+    paint.pathEffect = DashPathEffect(floatArrayOf(5f, 6f), 0f)
+    canvas.drawPath(curve(dayStart, sunrise), paint)
+    canvas.drawPath(daylightPath, paint)
+    canvas.drawPath(curve(sunset, dayEnd), paint)
+    paint.pathEffect = null
+
+    val elapsedStart = minOf(current, sunrise)
+    val elapsedEnd = minOf(current, sunset)
+    paint.strokeWidth = 3.5f
+    paint.color = MINT
+    canvas.drawLine(LEFT, HORIZON, xAt(elapsedStart), HORIZON, paint)
+    if (elapsedEnd > sunrise) canvas.drawPath(curve(sunrise, elapsedEnd), paint)
+    if (current > sunset) canvas.drawLine(xAt(sunset), HORIZON, xAt(current), HORIZON, paint)
+    paint.style = Paint.Style.FILL
+
+    val currentX = xAt(current)
+    val currentY = yAt(current)
+    paint.color = 0x667CA993
+    paint.strokeWidth = 1.4f
+    canvas.drawLine(currentX, 9f, currentX, 100f, paint)
+
+    val labels = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       textSize = 18f
-      typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
       textAlign = Paint.Align.CENTER
+      typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
-    val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    events.forEach { event ->
-      val x = xAt(event.timestamp)
-      val y = yAt(event.timestamp)
-      val isSunrise = event.key == "sunrise"
-      val isNextPrayer = nextPrayer != null &&
-        event.timestamp == nextPrayer.second &&
-        event.key.equals(nextPrayer.first, ignoreCase = true)
-      markerPaint.color = when {
-        isSunrise -> SUNRISE
-        isNextPrayer -> 0xFFD8E1DB.toInt()
+    val positions = events.map { xAt(it.time).coerceIn(44f, WIDTH - 44f) }.toMutableList()
+    // Keep the labels legible even when adjacent prayers fall close together.
+    for (index in 1 until positions.size) {
+      positions[index] = maxOf(positions[index], positions[index - 1] + 69f)
+    }
+    positions[positions.lastIndex] = minOf(positions.last(), WIDTH - 44f)
+    for (index in positions.lastIndex - 1 downTo 0) {
+      positions[index] = minOf(positions[index], positions[index + 1] - 69f)
+    }
+    events.forEachIndexed { index, event ->
+      val x = xAt(event.time)
+      val y = yAt(event.time)
+      val labelX = positions[index]
+      val isNext = nextPrayer?.second == event.time && nextPrayer.first == event.name
+      val color = when {
+        event.name == "Sunrise" -> GOLD
+        isNext -> MINT
         else -> MUTED
       }
-      canvas.drawCircle(x, y, if (isSunrise) 3.5f else 3f, markerPaint)
-
-      event.label?.let { label ->
-        labelPaint.color = if (isNextPrayer) 0xFFE8ECE9.toInt() else 0xFF8F9993.toInt()
-        canvas.drawText(label, x.coerceIn(LEFT + 17f, RIGHT - 17f), 190f, labelPaint)
-      }
-      if (isSunrise) {
-        labelPaint.color = SUNRISE
-        canvas.drawText("SHK", x.coerceIn(LEFT + 17f, RIGHT - 17f), BASELINE - 13f, labelPaint)
-      }
+      paint.color = if (isNext) MINT else 0xFF587366.toInt()
+      canvas.drawLine(x, y + 4f, x, 96f, paint)
+      canvas.drawLine(x, 96f, labelX, 106f, paint)
+      paint.color = 0xFF14231C.toInt()
+      canvas.drawCircle(x, y, if (isNext) 7f else 5f, paint)
+      paint.color = color
+      canvas.drawCircle(x, y, if (isNext) 4.5f else 3f, paint)
+      labels.color = color
+      canvas.drawText(event.name, labelX, 128f, labels)
     }
 
-    val currentX = xAt(currentTime)
-    val currentY = yAt(currentTime)
-    markerPaint.color = 0x5542C58A
-    canvas.drawCircle(currentX, currentY, 17f, markerPaint)
-    markerPaint.color = GREEN
-    canvas.drawCircle(currentX, currentY, 7f, markerPaint)
+    paint.color = 0x448FE5B8
+    canvas.drawCircle(currentX, currentY, 11f, paint)
+    paint.color = 0xFF14231C.toInt()
+    canvas.drawCircle(currentX, currentY, 6.5f, paint)
+    paint.color = 0xFFF2FFF7.toInt()
+    canvas.drawCircle(currentX, currentY, 4f, paint)
     return bitmap
-  }
-
-  private fun createCurve(
-    start: Long,
-    end: Long,
-    xAt: (Long) -> Float,
-    yAt: (Long) -> Float,
-  ): Path {
-    val path = Path()
-    path.moveTo(xAt(start), yAt(start))
-    if (end <= start) return path
-    val samples = 100
-    for (index in 1..samples) {
-      val timestamp = start + ((end - start) * index / samples)
-      path.lineTo(xAt(timestamp), yAt(timestamp))
-    }
-    path.lineTo(xAt(end), yAt(end))
-    return path
-  }
-
-  private fun drawPath(canvas: Canvas, path: Path, color: Int, dashed: Boolean) {
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      this.color = color
-      style = Paint.Style.STROKE
-      strokeWidth = 4.5f
-      strokeCap = Paint.Cap.ROUND
-      strokeJoin = Paint.Join.ROUND
-      if (dashed) pathEffect = android.graphics.DashPathEffect(floatArrayOf(6f, 8f), 0f)
-    }
-    canvas.drawPath(path, paint)
   }
 }

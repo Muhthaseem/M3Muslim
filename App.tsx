@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   AppState,
   Easing,
   Image,
+  Keyboard,
   Pressable,
   Platform,
   ScrollView,
@@ -33,7 +35,7 @@ import {
   type PrayerCalculationSettings,
 } from './src/prayers';
 import { loadPrayerCalculationSettings, savePrayerCalculationSettings } from './src/prayerCalculation';
-import { clearLocation, loadSavedLocation, saveLocation, type SavedLocation } from './src/location';
+import { areaForAddress, clearLocation, loadSavedLocation, saveLocation, searchCityLocations, type SavedLocation } from './src/location';
 import {
   AZAN_PRESETS,
   defaultAzanSettings,
@@ -47,9 +49,12 @@ import {
 import { AZAN_AUDIO_SOURCES } from './src/azanAudio';
 import { buildPrayerAlarmSchedule, getVibrationPattern } from './src/prayerAlarm';
 import {
+  alarmOverAppsAccessAvailable,
+  canOpenAlarmOverApps,
   canUseFullScreenIntent,
   ensurePrayerAlarmChannels,
   prayerAlarmNativeAvailable,
+  requestAlarmOverAppsAccess,
   requestFullScreenIntentAccess,
   requestPrayerWidgetPin,
   requestPrayerCountdownWidgetPin,
@@ -179,19 +184,35 @@ async function replaceExpoPrayerAlarms(events: ReturnType<typeof buildPrayerAlar
   ));
 }
 
-async function addPlaceDetails(location: SavedLocation): Promise<SavedLocation> {
+async function addPlaceDetails(location: SavedLocation, preserveName = false): Promise<SavedLocation> {
   const [address] = await Location.reverseGeocodeAsync(location);
   if (!address) throw new Error('No address found for these coordinates.');
 
-  const placeName = address.city ?? address.district ?? address.subregion ?? address.region ?? address.name;
+  const placeName = (preserveName ? location.placeName : undefined)
+    ?? address.city ?? address.district ?? address.subregion ?? address.region ?? address.name;
   if (!placeName) throw new Error('No place name found for these coordinates.');
 
   return {
     ...location,
     placeName,
-    country: address.country ?? undefined,
-    countryCode: address.isoCountryCode?.toUpperCase() ?? undefined,
+    area: areaForAddress(address, placeName) ?? (preserveName ? location.area : undefined),
+    country: address.country ?? (preserveName ? location.country : undefined),
+    countryCode: address.isoCountryCode?.toUpperCase() ?? (preserveName ? location.countryCode : undefined),
   };
+}
+
+async function withLocationTimeout<T>(request: Promise<T>, milliseconds: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      request,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Location refresh timed out.')), milliseconds);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function countryFlag(code?: string) {
@@ -207,12 +228,15 @@ function Home() {
   const [themeLoaded, setThemeLoaded] = useState(false);
   const [themeMessage, setThemeMessage] = useState('');
   const [position, setPosition] = useState<SavedLocation>();
+  const [locationLoaded, setLocationLoaded] = useState(false);
   const [locating, setLocating] = useState(false);
+  const locationRefreshInFlight = useRef(false);
   const [locationMessage, setLocationMessage] = useState('');
   const [notificationMessage, setNotificationMessage] = useState('');
   const [widgetMessage, setWidgetMessage] = useState('');
   const [exactAlarmAllowed, setExactAlarmAllowed] = useState(false);
   const [fullScreenAlarmAllowed, setFullScreenAlarmAllowed] = useState(true);
+  const [alarmOverAppsAllowed, setAlarmOverAppsAllowed] = useState(false);
   const [heading, setHeading] = useState<number>();
   const [headingAccuracy, setHeadingAccuracy] = useState<number>();
   const [physicalLocation, setPhysicalLocation] = useState<Position>();
@@ -225,6 +249,14 @@ function Home() {
   const [citySearchQuery, setCitySearchQuery] = useState('');
   const [citySearchResults, setCitySearchResults] = useState<SavedLocation[]>([]);
   const [citySearching, setCitySearching] = useState(false);
+  const [citySearchMessage, setCitySearchMessage] = useState('');
+  const locationSelectionVersion = useRef(0);
+  const [calculationMethodsExpanded, setCalculationMethodsExpanded] = useState(false);
+  const [settingsKeyboardVisible, setSettingsKeyboardVisible] = useState(false);
+  const screenScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const screenScrollY = useRef(0);
+  const citySearchSection = useRef<ComponentRef<typeof View>>(null);
+  const citySearchFocused = useRef(false);
   const [azanSettings, setAzanSettings] = useState<AzanSettings>(defaultAzanSettings);
   const [azanLoaded, setAzanLoaded] = useState(false);
   const [calculationSettings, setCalculationSettings] = useState<PrayerCalculationSettings>(
@@ -269,13 +301,6 @@ function Home() {
     () => Animated.multiply(screenOpacity, themeTransition),
     [screenOpacity, themeTransition],
   );
-  const pageBackgroundColor = useMemo(
-    () => themeBackgroundProgress.interpolate({
-      inputRange: [0, 1],
-      outputRange: ['#101512', '#f1f5ef'],
-    }),
-    [themeBackgroundProgress],
-  );
   const themeIconRotation = useMemo(
     () => themeIconMotion.interpolate({
       inputRange: [0, 1],
@@ -292,11 +317,14 @@ function Home() {
     [themeIconMotion],
   );
   const qiblaPosition = physicalLocation ?? position;
-  const qiblaLocationDescription = physicalLocation
-    ? 'Using your current device location for Qibla.'
+  const calculationMethodLabel = calculationMethodOptions.find(
+    ({ id }) => id === calculationSettings.calculationMethod,
+  )?.label;
+  const qiblaLocationLabel = physicalLocation
+    ? 'Current device location'
     : position
-      ? `Using saved prayer location${position.placeName ? ` (${position.placeName})` : ''}.`
-      : 'Choose current device location below to find Qibla.';
+      ? [position.placeName, position.country].filter(Boolean).join(', ') || 'Saved prayer location'
+      : 'Location unavailable';
   const qiblaDistanceMeters = qiblaPosition ? distanceToKaaba(qiblaPosition) : undefined;
   const bearingValue = qiblaPosition && (qiblaDistanceMeters ?? Infinity) >= 100
     ? qiblaBearing(qiblaPosition)
@@ -359,7 +387,7 @@ function Home() {
         toValue: themeMode === 'light' ? 1 : 0,
         duration: 280,
         easing: Easing.inOut(Easing.quad),
-        useNativeDriver: false,
+        useNativeDriver: true,
       }),
       Animated.spring(themeIconMotion, {
         toValue: 1,
@@ -498,7 +526,7 @@ function Home() {
   }, []);
 
   useEffect(() => {
-    if (Platform.OS !== 'android' || !prayerAlarmNativeAvailable) return;
+    if (!locationLoaded || !calculationLoaded || Platform.OS !== 'android' || !prayerAlarmNativeAvailable) return;
     let active = true;
 
     void updatePrayerWidget(buildPrayerWidgetData(
@@ -525,10 +553,10 @@ function Home() {
       active = false;
       if (pinPromptTimer) clearTimeout(pinPromptTimer);
     };
-  }, [calculationSettings, foreground, position]);
+  }, [calculationLoaded, calculationSettings, foreground, locationLoaded, position]);
 
   useEffect(() => {
-    if (!foreground || !azanLoaded || !calculationLoaded) return;
+    if (!foreground || !azanLoaded || !calculationLoaded || !locationLoaded) return;
     let active = true;
 
     async function reconcilePrayerAlarms() {
@@ -613,13 +641,14 @@ function Home() {
       active = false;
       clearTimeout(timer);
     };
-  }, [azanLoaded, azanSettings, calculationLoaded, calculationSettings, exactAlarmAllowed, foreground, position]);
+  }, [azanLoaded, azanSettings, calculationLoaded, calculationSettings, exactAlarmAllowed, foreground, locationLoaded, position]);
 
   useEffect(() => {
     if (Platform.OS !== 'android' || !foreground || !prayerAlarmNativeAvailable) return;
     let active = true;
     try {
       setFullScreenAlarmAllowed(canUseFullScreenIntent());
+      setAlarmOverAppsAllowed(canOpenAlarmOverApps());
     } catch (error) {
       console.error('Failed to check full-screen alarm access.', error);
     }
@@ -638,30 +667,17 @@ function Home() {
   useEffect(() => {
     let active = true;
     async function restoreLocation() {
+      const version = locationSelectionVersion.current;
       try {
         const saved = await loadSavedLocation();
-        if (!saved || !active) return;
+        if (!saved || !active || version !== locationSelectionVersion.current) return;
         setPosition(saved);
         setLatitudeInput(saved.latitude.toString());
         setLongitudeInput(saved.longitude.toString());
-        if (!saved.placeName || !saved.countryCode) {
-          let named: SavedLocation;
-          try {
-            named = await addPlaceDetails(saved);
-          } catch {
-            if (active) setLocationMessage('Location loaded, but its place name could not be resolved.');
-            return;
-          }
-          if (!active) return;
-          setPosition(named);
-          try {
-            await saveLocation(named);
-          } catch {
-            if (active) setLocationMessage('Place name was resolved but could not be saved.');
-          }
-        }
       } catch {
         if (active) setLocationMessage('Your saved location could not be loaded.');
+      } finally {
+        if (active) setLocationLoaded(true);
       }
     }
     restoreLocation();
@@ -741,42 +757,10 @@ function Home() {
     if (tab !== 'Settings' || !foreground) stopAzanPreview();
   }, [tab, foreground]);
 
+  const refreshOnOpen = useEffectEvent(() => { void useDeviceLocation(false); });
   useEffect(() => {
-    if (!foreground || position?.source !== 'gps') return;
-    let active = true;
-    async function refreshAutomaticLocation() {
-      try {
-        const permission = await Location.getForegroundPermissionsAsync();
-        if (!permission.granted || !(await Location.hasServicesEnabledAsync())) return;
-        const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-        if (!active) return;
-        let updated: SavedLocation = {
-          ...position,
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-          timeZoneId: timeZoneForPosition(coords),
-          accuracy: coords.accuracy ?? undefined,
-          source: 'gps',
-          updatedAt: new Date().toISOString(),
-        };
-        try {
-          updated = await addPlaceDetails(updated);
-        } catch {
-          if (active) setLocationMessage('Location refreshed, but its place name could not be updated.');
-        }
-        if (!active) return;
-        setPosition(updated);
-        await saveLocation(updated);
-        setNow(new Date());
-      } catch {
-        if (active) setLocationMessage('Automatic location refresh failed. Your saved location is still available.');
-      }
-    }
-    refreshAutomaticLocation();
-    return () => {
-      active = false;
-    };
-  }, [foreground, position?.source]);
+    if (foreground && locationLoaded && !splashVisible) refreshOnOpen();
+  }, [foreground, locationLoaded, splashVisible]);
 
   useEffect(() => {
     if (!position?.timeZoneId) return;
@@ -835,41 +819,71 @@ function Home() {
     };
   }, [tab, position, physicalLocation !== undefined, foreground]);
 
-  async function useDeviceLocation() {
+  async function useDeviceLocation(interactive: boolean) {
+    if (locationRefreshInFlight.current) return;
+    locationRefreshInFlight.current = true;
+    const version = ++locationSelectionVersion.current;
+    const saved = position;
     setLocating(true);
-    setLocationMessage('');
+    if (interactive) setLocationMessage('');
     try {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (!permission.granted) {
-        setLocationMessage('Allow location in system settings to use your device location.');
+      const existing = await Location.getForegroundPermissionsAsync();
+      const shouldRequest = interactive || (!saved && existing.status === 'undetermined');
+      const permission = !existing.granted && existing.canAskAgain && shouldRequest
+        ? await Location.requestForegroundPermissionsAsync()
+        : existing;
+      const keepManualPlace = !interactive && saved?.source === 'manual';
+      if (!permission.granted && (!keepManualPlace || Platform.OS === 'android')) {
+        if (interactive) setLocationMessage('Allow location in system settings to use your device location.');
         return;
       }
-      if (!(await Location.hasServicesEnabledAsync())) {
-        setLocationMessage('Turn on location services and try again.');
-        return;
+      let updated: SavedLocation;
+      if (keepManualPlace) {
+        updated = saved;
+      } else {
+        if (!(await Location.hasServicesEnabledAsync())) {
+          if (interactive) setLocationMessage('Turn on location services and try again.');
+          return;
+        }
+        const { coords } = await withLocationTimeout(
+          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
+          12_000,
+        );
+        updated = {
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          timeZoneId: timeZoneForPosition(coords),
+          accuracy: coords.accuracy ?? undefined,
+          source: 'gps',
+          updatedAt: new Date().toISOString(),
+        };
       }
-      const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-      let updated: SavedLocation = {
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        timeZoneId: timeZoneForPosition(coords),
-        accuracy: coords.accuracy ?? undefined,
-        source: 'gps',
-        updatedAt: new Date().toISOString(),
-      };
+      if (version !== locationSelectionVersion.current) return;
       try {
-        updated = await addPlaceDetails(updated);
+        updated = await withLocationTimeout(addPlaceDetails(updated, keepManualPlace), 8_000);
       } catch {
-        setLocationMessage('Coordinates found, but the place name could not be resolved.');
+        if (version !== locationSelectionVersion.current) return;
+        if (saved) {
+          if (interactive) setLocationMessage('Location details could not be refreshed. Using your saved location.');
+          return;
+        }
+        if (interactive) setLocationMessage('Coordinates found, but the place name could not be resolved.');
       }
+      if (version !== locationSelectionVersion.current) return;
+      await saveLocation(updated);
+      if (version !== locationSelectionVersion.current) return;
       setPosition(updated);
       setLatitudeInput(updated.latitude.toString());
       setLongitudeInput(updated.longitude.toString());
-      await saveLocation(updated);
       setNow(new Date());
     } catch {
-      setLocationMessage('Location could not be updated. Check access and try again.');
+      if (interactive && version === locationSelectionVersion.current) {
+        setLocationMessage(saved
+          ? 'Location could not be refreshed. Using your saved location.'
+          : 'Location could not be updated. Check access and try again.');
+      }
     } finally {
+      locationRefreshInFlight.current = false;
       setLocating(false);
     }
   }
@@ -907,6 +921,7 @@ function Home() {
       setLocationMessage('Enter a latitude from -90 to 90 and longitude from -180 to 180.');
       return;
     }
+    locationSelectionVersion.current++;
     let updated: SavedLocation = {
       latitude,
       longitude,
@@ -928,70 +943,99 @@ function Home() {
     }
   }
 
-  async function searchCity() {
-    if (!citySearchQuery.trim()) {
-      setLocationMessage('Enter a city or place name to search.');
-      return;
-    }
-    setCitySearching(true);
-    setLocationMessage('');
-    setCitySearchResults([]);
-    try {
-      const matches = await Location.geocodeAsync(citySearchQuery.trim());
-      if (matches.length === 0) {
-        setLocationMessage('No matching places were found.');
-        return;
+  useEffect(() => {
+    const query = citySearchQuery.trim();
+    if (tab !== 'Settings' || query.length < 3) return;
+    let active = true;
+
+    async function loadSuggestions() {
+      setCitySearching(true);
+      try {
+        const results = await searchCityLocations(query);
+        if (!active) return;
+        if (results === null) {
+          setCitySearchMessage('Allow location access in Android settings to search for a city, or enter coordinates below.');
+          return;
+        }
+        setCitySearchResults(results);
+        if (results.length === 0) {
+          setCitySearchMessage('No matching places found. Try adding the country or region.');
+        }
+      } catch (error) {
+        if (!active) return;
+        console.error('Failed to search for a city location.', error);
+        setCitySearchMessage('City lookup is unavailable. Check your connection or enter coordinates below.');
+      } finally {
+        if (active) setCitySearching(false);
       }
-      const results = await Promise.all(matches.slice(0, 5).map(async (match) => {
-        const [address] = await Location.reverseGeocodeAsync(match);
-        const placeName = address?.city
-          ?? address?.district
-          ?? address?.subregion
-          ?? address?.region
-          ?? address?.name;
-        if (!placeName) return undefined;
-        const candidate: SavedLocation = {
-          latitude: match.latitude,
-          longitude: match.longitude,
-          timeZoneId: timeZoneForPosition(match),
-          source: 'manual',
-          updatedAt: new Date().toISOString(),
-          placeName,
-          country: address?.country ?? undefined,
-          countryCode: address?.isoCountryCode?.toUpperCase() ?? undefined,
-        };
-        return candidate;
-      }));
-      const availableResults = results.filter((result): result is SavedLocation => result !== undefined);
-      if (availableResults.length === 0) {
-        setLocationMessage('Places were found, but their names could not be resolved.');
-        return;
-      }
-      setCitySearchResults(availableResults);
-    } catch (error) {
-      console.error('Failed to search for a city location.', error);
-      setLocationMessage('City search failed. Check your connection or enter coordinates manually.');
-    } finally {
-      setCitySearching(false);
     }
-  }
+    const timer = setTimeout(() => void loadSuggestions(), 400);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [citySearchQuery, tab]);
+
+  const revealCitySearch = useCallback(() => {
+    if (!citySearchFocused.current || !Keyboard.isVisible()) return;
+    requestAnimationFrame(() => {
+      const scrollView = screenScroll.current;
+      const section = citySearchSection.current;
+      if (!scrollView || !section || !citySearchFocused.current || !Keyboard.isVisible()) return;
+
+      scrollView.getNativeScrollRef()?.measureInWindow((_x, viewportTop, _width, viewportHeight) => {
+        section.measureInWindow((_left, sectionTop, _sectionWidth, sectionHeight) => {
+          if (!citySearchFocused.current || !Keyboard.isVisible()) return;
+          const keyboardTop = Keyboard.metrics()?.screenY ?? Infinity;
+          const viewportBottom = Math.min(viewportTop + viewportHeight, keyboardTop);
+          const topOffset = sectionTop - viewportTop - 8;
+          const bottomOverflow = sectionTop + sectionHeight - viewportBottom + 8;
+          // Keep the input visible even if the entire list cannot fit above the keyboard.
+          const scrollDelta = topOffset < 0 ? topOffset : Math.min(topOffset, Math.max(0, bottomOverflow));
+          if (Math.abs(scrollDelta) > 1) {
+            scrollView.scrollTo({ y: Math.max(0, screenScrollY.current + scrollDelta), animated: false });
+          }
+        });
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    if (tab !== 'Settings') return;
+    const opened = Keyboard.addListener('keyboardDidShow', () => {
+      setSettingsKeyboardVisible(true);
+      revealCitySearch();
+    });
+    const closed = Keyboard.addListener('keyboardDidHide', () => setSettingsKeyboardVisible(false));
+    return () => {
+      opened.remove();
+      closed.remove();
+      setSettingsKeyboardVisible(false);
+    };
+  }, [revealCitySearch, tab]);
 
   async function selectCityLocation(location: SavedLocation) {
+    const version = ++locationSelectionVersion.current;
+    Keyboard.dismiss();
     setPosition(location);
     setLatitudeInput(location.latitude.toString());
     setLongitudeInput(location.longitude.toString());
     setCitySearchResults([]);
     setCitySearchQuery('');
     try {
-      await saveLocation(location);
-      setLocationMessage('City location saved.');
+      const named = location.area ? location : await addPlaceDetails(location, true).catch(() => location);
+      if (version !== locationSelectionVersion.current) return;
+      setPosition((current) => current === location ? named : current);
+      await saveLocation(named);
+      setCitySearchMessage('City location saved.');
     } catch (error) {
       console.error('Failed to save the selected city location.', error);
-      setLocationMessage('City location could not be saved on this device.');
+      setCitySearchMessage('City location could not be saved on this device.');
     }
   }
 
   async function removeSavedLocation() {
+    locationSelectionVersion.current++;
     await clearLocation();
     setPosition(undefined);
     setLatitudeInput('');
@@ -1060,6 +1104,15 @@ function Home() {
     } catch (error) {
       console.error('Failed to open full-screen alarm access settings.', error);
       setNotificationMessage('Full-screen alarm settings could not be opened. Check Android app settings.');
+    }
+  }
+
+  function openAlarmOverAppsSettings() {
+    try {
+      requestAlarmOverAppsAccess();
+    } catch (error) {
+      console.error('Failed to open alarm display settings.', error);
+      setNotificationMessage('Open Android Settings and look for Display over other apps.');
     }
   }
 
@@ -1246,6 +1299,11 @@ function Home() {
     outputRange: ['360deg', '0deg', '-360deg'],
     extrapolate: 'extend',
   });
+  const locationFlag = countryFlag(position?.countryCode);
+  const prayerLocationName = position ? position.placeName || position.country || 'Saved location' : 'Set location';
+  const prayerLocationSubtitle = [position?.area, position?.country]
+    .filter((name) => name && name !== position?.placeName)
+    .join(', ');
   const locationDetails = position ? (
     <>
       <View style={styles.placeHeader}>
@@ -1253,8 +1311,8 @@ function Home() {
           <Text style={styles.placeName}>{position.placeName ?? 'Location name unavailable'}</Text>
           {!!position.country && <Text style={styles.countryName}>{position.country}</Text>}
         </View>
-        {countryFlag(position.countryCode) ? (
-          <Text style={styles.countryFlag}>{countryFlag(position.countryCode)}</Text>
+        {locationFlag ? (
+          <Text style={styles.countryFlag}>{locationFlag}</Text>
         ) : (
           <MaterialCommunityIcons name="flag-outline" size={28} color={colors.iconMuted} />
         )}
@@ -1265,7 +1323,23 @@ function Home() {
           Lat {position.latitude.toFixed(5)}  ·  Lon {position.longitude.toFixed(5)}
         </Text>
       </View>
-      <Text style={styles.locationTimeZone}>{position.timeZoneId}</Text>
+      <View style={styles.settingsLocationFooter}>
+        <Text style={[styles.locationTimeZone, styles.settingsLocationTimeZone]}>{position.timeZoneId}</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Refresh location"
+          accessibilityHint="Use your device’s current location for prayer times"
+          accessibilityState={{ busy: locating, disabled: locating }}
+          disabled={locating}
+          onPress={() => void useDeviceLocation(true)}
+          hitSlop={8}
+          style={styles.settingsLocationRefresh}
+        >
+          {locating
+            ? <ActivityIndicator size="small" color={colors.accent} />
+            : <MaterialCommunityIcons name="refresh" size={16} color={colors.accent} />}
+        </Pressable>
+      </View>
     </>
   ) : null;
 
@@ -1290,21 +1364,28 @@ function Home() {
 
   return (
     <View style={styles.appRoot}>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, pageGradients.dark]} />
+      <Animated.View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, pageGradients.light, { opacity: themeBackgroundProgress }]}
+      />
       <SafeAreaView
-        style={[styles.page, { backgroundColor: 'transparent' }]}
+        style={styles.page}
         onTouchStart={stopAzanPreview}
       >
-        <Animated.View
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { backgroundColor: pageBackgroundColor }]}
-        />
         <StatusBar barStyle={splashVisible || themeMode === 'dark' ? 'light-content' : 'dark-content'} />
       <Animated.ScrollView
+        ref={screenScroll}
         style={[styles.screenMotion, {
           opacity: screenContentOpacity,
           transform: [{ translateY: screenOffset }],
         }]}
         contentContainerStyle={styles.content}
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios' && tab === 'Settings'}
+        onLayout={revealCitySearch}
+        onScroll={(event) => { screenScrollY.current = event.nativeEvent.contentOffset.y; }}
+        scrollEventThrottle={16}
+        keyboardShouldPersistTaps="handled"
       >
         <View style={styles.brandRow}>
           <View style={styles.brandIdentity}>
@@ -1360,40 +1441,32 @@ function Home() {
         </View>
         {tab === 'Prayers' && (
           <View style={styles.locationCard}>
-            {locationDetails ?? (
-              <Text style={styles.muted}>Set a location to see local prayer times and Qibla direction.</Text>
-            )}
-            {position && (
-              <Text style={styles.locationSource}>
-                {position.source === 'gps' ? 'Current device location' : 'Saved manual location'}
-              </Text>
-            )}
-            <Pressable accessibilityRole="button" disabled={locating} onPress={useDeviceLocation} style={styles.button}>
-              <MaterialCommunityIcons
-                name={locating ? 'crosshairs-gps' : position ? 'refresh' : 'crosshairs-gps'}
-                size={18}
-                color="#fff"
-              />
-              <Text style={styles.buttonText}>
-                {locating ? 'Finding location…' : position ? 'Refresh location' : 'Use current location'}
-              </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={[prayerLocationName, prayerLocationSubtitle].filter(Boolean).join(', ')}
+              accessibilityHint={position ? 'Refresh from your current device location' : 'Use your current location'}
+              accessibilityState={{ busy: locating, disabled: locating || !locationLoaded }}
+              disabled={locating || !locationLoaded}
+              onPress={() => void useDeviceLocation(true)}
+              style={styles.prayerLocationRow}
+            >
+              <View style={styles.prayerLocationDetails}>
+                <Text style={styles.label} numberOfLines={1}>
+                  {prayerLocationName}
+                </Text>
+                {!!prayerLocationSubtitle && (
+                  <Text style={styles.locationTimeZone} numberOfLines={1}>{prayerLocationSubtitle}</Text>
+                )}
+              </View>
+              <View style={styles.prayerLocationAccessory} accessible={false}>
+                {locationFlag ? (
+                  <Text style={styles.prayerLocationFlag}>{locationFlag}</Text>
+                ) : locating ? <ActivityIndicator size="small" color={colors.accent} /> : !position ? (
+                  <MaterialCommunityIcons name="crosshairs-gps" size={22} color={colors.accent} />
+                ) : null}
+              </View>
             </Pressable>
             {!!locationMessage && <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>{locationMessage}</Text>}
-            {!!notificationMessage && (
-              <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>{notificationMessage}</Text>
-            )}
-          </View>
-        )}
-        {tab === 'Directions' && (position || physicalLocation) && (
-          <View style={styles.directionLocation}>
-            {physicalLocation ? (
-              <>
-                <Text style={styles.locationSource}>Current device position for Qibla</Text>
-                <Text style={styles.coordinates}>
-                  Lat {physicalLocation.latitude.toFixed(5)} · Lon {physicalLocation.longitude.toFixed(5)}
-                </Text>
-              </>
-            ) : locationDetails}
           </View>
         )}
         {tab === 'Settings' && (
@@ -1443,39 +1516,53 @@ function Home() {
               )}
               <View style={styles.sectionDivider} />
               <Text style={styles.fieldSectionTitle}>Search for a city</Text>
-              <TextInput
-                value={citySearchQuery}
-                onChangeText={setCitySearchQuery}
-                onSubmitEditing={() => void searchCity()}
-                returnKeyType="search"
-                placeholder="City, region, or address"
-                accessibilityLabel="Search for a city"
-                style={styles.input}
-              />
-              <Pressable
-                accessibilityRole="button"
-                disabled={citySearching}
-                onPress={() => void searchCity()}
-                style={styles.button}
-              >
-                <MaterialCommunityIcons name="map-search-outline" size={18} color="#fff" />
-                <Text style={styles.buttonText}>{citySearching ? 'Searching…' : 'Search city'}</Text>
-              </Pressable>
-              {citySearchResults.map((result) => (
-                <Pressable
-                  accessibilityRole="button"
-                  key={`${result.latitude}:${result.longitude}`}
-                  onPress={() => void selectCityLocation(result)}
-                  style={styles.cityResultButton}
-                >
-                  <Text style={styles.cityResultName}>
-                    {result.placeName}{result.country ? `, ${result.country}` : ''}
-                  </Text>
-                  <Text style={styles.cityResultZone}>
-                    {result.timeZoneId} · {result.latitude.toFixed(3)}, {result.longitude.toFixed(3)}
-                  </Text>
-                </Pressable>
-              ))}
+              <View ref={citySearchSection} collapsable={false} onLayout={revealCitySearch} style={styles.citySearchSection}>
+                <TextInput
+                  value={citySearchQuery}
+                  onChangeText={(query) => {
+                    setCitySearchQuery(query);
+                    setCitySearchResults([]);
+                    setCitySearchMessage('');
+                    setCitySearching(false);
+                  }}
+                  onFocus={() => {
+                    citySearchFocused.current = true;
+                    revealCitySearch();
+                  }}
+                  onBlur={() => { citySearchFocused.current = false; }}
+                  returnKeyType="search"
+                  placeholder="Type a city, region, or address"
+                  placeholderTextColor={colors.iconMuted}
+                  keyboardAppearance={themeMode}
+                  accessibilityLabel="Search for a city"
+                  style={[styles.input, styles.citySearchInput]}
+                />
+                {citySearching && (
+                  <Text accessibilityLiveRegion="polite" style={styles.sectionDescription}>Searching…</Text>
+                )}
+                {!!citySearchMessage && (
+                  <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>{citySearchMessage}</Text>
+                )}
+                {citySearchResults.length > 0 && (
+                  <View style={styles.dropdown}>
+                    {citySearchResults.map((result, index) => (
+                      <Pressable
+                        accessibilityRole="button"
+                        key={`${result.latitude}:${result.longitude}`}
+                        onPress={() => void selectCityLocation(result)}
+                        style={[styles.dropdownOption, index > 0 && styles.dropdownDivider]}
+                      >
+                        <Text style={styles.cityResultName}>
+                          {result.placeName}{result.country ? `, ${result.country}` : ''}
+                        </Text>
+                        <Text style={styles.cityResultZone}>
+                          {result.timeZoneId} · {result.latitude.toFixed(3)}, {result.longitude.toFixed(3)}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </View>
               <View style={styles.sectionDivider} />
               <Text style={styles.fieldSectionTitle}>Set location manually</Text>
               <View style={styles.inputs}>
@@ -1486,6 +1573,8 @@ function Home() {
                     onChangeText={setLatitudeInput}
                     keyboardType="decimal-pad"
                     placeholder="e.g. 6.9271"
+                    placeholderTextColor={colors.iconMuted}
+                    keyboardAppearance={themeMode}
                     accessibilityLabel="Latitude"
                     style={styles.input}
                   />
@@ -1497,6 +1586,8 @@ function Home() {
                     onChangeText={setLongitudeInput}
                     keyboardType="decimal-pad"
                     placeholder="e.g. 79.8612"
+                    placeholderTextColor={colors.iconMuted}
+                    keyboardAppearance={themeMode}
                     accessibilityLabel="Longitude"
                     style={styles.input}
                   />
@@ -1519,98 +1610,6 @@ function Home() {
             <View style={styles.card}>
               <View style={styles.sectionHeading}>
                 <View style={styles.sectionIcon}>
-                  <MaterialCommunityIcons name="calculator-variant-outline" size={20} color={colors.accent} />
-                </View>
-                <View style={styles.sectionTitleBlock}>
-                  <Text style={styles.label}>Prayer calculations</Text>
-                  <Text style={styles.sectionDescription}>Choose a calculation profile and local minute adjustments.</Text>
-                </View>
-              </View>
-              <Text style={styles.fieldSectionTitle}>Calculation method</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.presetList}>
-                {calculationMethodOptions.map((method) => {
-                  const selected = calculationSettings.calculationMethod === method.id;
-                  return (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      key={method.id}
-                      onPress={() => setCalculationSettings((current) => ({
-                        ...current,
-                        calculationMethod: method.id,
-                      }))}
-                      style={[styles.preset, selected && styles.presetSelected]}
-                    >
-                      <Text style={styles.presetName}>{method.label}</Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-              <Text style={styles.fieldSectionTitle}>Asr method</Text>
-              <View style={styles.vibrationPatternList}>
-                {(['standard', 'hanafi'] as const).map((method) => {
-                  const selected = calculationSettings.asrMethod === method;
-                  return (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      key={method}
-                      onPress={() => setCalculationSettings((current) => ({ ...current, asrMethod: method }))}
-                      style={[styles.vibrationPattern, selected && styles.vibrationPatternSelected]}
-                    >
-                      <Text style={[styles.vibrationPatternText, selected && styles.vibrationPatternTextSelected]}>
-                        {method === 'standard' ? 'Standard' : 'Hanafi'}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              <Text style={styles.fieldSectionTitle}>Prayer time adjustments</Text>
-              {prayerOptions.map((prayer) => (
-                <View key={prayer} style={styles.reminderSettingRow}>
-                  <Text style={styles.fieldSectionTitle}>{prayer}</Text>
-                  <View style={styles.reminderStepper}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Subtract one minute from ${prayer}`}
-                      disabled={calculationSettings.adjustments[prayer] <= -30}
-                      onPress={() => updatePrayerAdjustment(
-                        prayer,
-                        calculationSettings.adjustments[prayer] - 1,
-                      )}
-                      style={styles.stepperButton}
-                    >
-                      <MaterialCommunityIcons name="minus" size={17} color={colors.accent} />
-                    </Pressable>
-                    <Text style={styles.reminderValue}>
-                      {calculationSettings.adjustments[prayer] > 0 ? '+' : ''}
-                      {calculationSettings.adjustments[prayer]} min
-                    </Text>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Add one minute to ${prayer}`}
-                      disabled={calculationSettings.adjustments[prayer] >= 30}
-                      onPress={() => updatePrayerAdjustment(
-                        prayer,
-                        calculationSettings.adjustments[prayer] + 1,
-                      )}
-                      style={styles.stepperButton}
-                    >
-                      <MaterialCommunityIcons name="plus" size={17} color={colors.accent} />
-                    </Pressable>
-                  </View>
-                </View>
-              ))}
-              <Text style={styles.sectionDescription}>
-                High-latitude handling is selected automatically for your coordinates. Mosque congregation times may differ from prayer starts.
-              </Text>
-              {!!calculationMessage && (
-                <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>{calculationMessage}</Text>
-              )}
-            </View>
-            <View style={styles.card}>
-              <View style={styles.sectionHeading}>
-                <View style={styles.sectionIcon}>
                   <MaterialCommunityIcons name="volume-high" size={20} color={colors.accent} />
                 </View>
                 <View style={styles.sectionTitleBlock}>
@@ -1618,6 +1617,9 @@ function Home() {
                   <Text style={styles.sectionDescription}>Choose an Azan type and volume for each prayer.</Text>
                 </View>
               </View>
+              {!!notificationMessage && (
+                <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>{notificationMessage}</Text>
+              )}
               {!!azanPreviewMessage && (
                 <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>{azanPreviewMessage}</Text>
               )}
@@ -1663,6 +1665,24 @@ function Home() {
                     >
                       <Text style={styles.exactAlarmButtonText}>Allow full-screen alarms</Text>
                     </Pressable>
+                  )}
+                  {alarmOverAppsAccessAvailable && Platform.OS === 'android' && Number(Platform.Version) >= 29 && (
+                    <>
+                      <Text style={styles.alertAccessDescription}>
+                        {alarmOverAppsAllowed
+                          ? 'The alarm screen can open while you use another app.'
+                          : 'Allow M3 Muslim to display over other apps to open the alarm screen while your phone is unlocked.'}
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={openAlarmOverAppsSettings}
+                        style={styles.exactAlarmButton}
+                      >
+                        <Text style={styles.exactAlarmButtonText}>
+                          {alarmOverAppsAllowed ? 'Manage display over apps' : 'Allow display over apps'}
+                        </Text>
+                      </Pressable>
+                    </>
                   )}
                 </View>
               </View>
@@ -1822,29 +1842,17 @@ function Home() {
                   {selectedAzanSetting.reminderEnabled && (
                     <View style={styles.reminderTimeRow}>
                       <Text style={styles.sectionDescription}>Advance notice</Text>
-                      <View style={styles.reminderStepper}>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Reduce reminder time by one minute"
-                          onPress={() => updateAzanSetting(selectedPrayer, {
-                            reminderMinutesBefore: Math.max(1, selectedAzanSetting.reminderMinutesBefore - 1),
-                          })}
-                          style={styles.stepperButton}
-                        >
-                          <MaterialCommunityIcons name="minus" size={18} color={colors.accent} />
-                        </Pressable>
-                        <Text style={styles.reminderValue}>{selectedAzanSetting.reminderMinutesBefore} min</Text>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Increase reminder time by one minute"
-                          onPress={() => updateAzanSetting(selectedPrayer, {
-                            reminderMinutesBefore: Math.min(60, selectedAzanSetting.reminderMinutesBefore + 1),
-                          })}
-                          style={styles.stepperButton}
-                        >
-                          <MaterialCommunityIcons name="plus" size={18} color={colors.accent} />
-                        </Pressable>
-                      </View>
+                      <MinuteStepper
+                        key={selectedPrayer}
+                        label={`${selectedPrayer} advance notice`}
+                        value={selectedAzanSetting.reminderMinutesBefore}
+                        min={1}
+                        max={60}
+                        onChange={(reminderMinutesBefore) => updateAzanSetting(selectedPrayer, { reminderMinutesBefore })}
+                        styles={styles}
+                        accent={colors.accent}
+                        themeMode={themeMode}
+                      />
                     </View>
                   )}
                   <View style={styles.vibrationSettingRow}>
@@ -1898,6 +1906,101 @@ function Home() {
                   )}
                 </View>
               </View>
+            </View>
+            <View style={styles.card}>
+              <View style={styles.sectionHeading}>
+                <View style={styles.sectionIcon}>
+                  <MaterialCommunityIcons name="calculator-variant-outline" size={20} color={colors.accent} />
+                </View>
+                <View style={styles.sectionTitleBlock}>
+                  <Text style={styles.label}>Prayer calculations</Text>
+                  <Text style={styles.sectionDescription}>Choose a calculation profile and local minute adjustments.</Text>
+                </View>
+              </View>
+              <Text style={styles.fieldSectionTitle}>Calculation method</Text>
+              <Pressable
+                accessibilityRole="combobox"
+                accessibilityLabel="Calculation method"
+                accessibilityValue={{ text: calculationMethodLabel }}
+                accessibilityState={{ expanded: calculationMethodsExpanded }}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setCalculationMethodsExpanded((expanded) => !expanded);
+                }}
+                style={[styles.dropdown, styles.calculationMethodRow]}
+              >
+                <Text style={[styles.presetName, styles.calculationMethodName]}>
+                  {calculationMethodLabel}
+                </Text>
+                <MaterialCommunityIcons
+                  name={calculationMethodsExpanded ? 'chevron-up' : 'chevron-down'}
+                  size={22}
+                  color={colors.accent}
+                />
+              </Pressable>
+              {calculationMethodsExpanded && (
+                <View style={styles.dropdown}>
+                  {calculationMethodOptions.map((method, index) => {
+                    const checked = calculationSettings.calculationMethod === method.id;
+                    return (
+                      <Pressable
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked }}
+                        key={method.id}
+                        onPress={() => {
+                          setCalculationSettings((current) => ({ ...current, calculationMethod: method.id }));
+                          setCalculationMethodsExpanded(false);
+                        }}
+                        style={[styles.calculationMethodRow, index > 0 && styles.dropdownDivider]}
+                      >
+                        <Text style={[styles.presetName, styles.calculationMethodName]}>{method.label}</Text>
+                        {checked && <MaterialCommunityIcons name="check" size={20} color={colors.accent} />}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+              <Text style={styles.fieldSectionTitle}>Asr method</Text>
+              <View style={styles.vibrationPatternList}>
+                {(['standard', 'hanafi'] as const).map((method) => {
+                  const selected = calculationSettings.asrMethod === method;
+                  return (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      key={method}
+                      onPress={() => setCalculationSettings((current) => ({ ...current, asrMethod: method }))}
+                      style={[styles.vibrationPattern, selected && styles.vibrationPatternSelected]}
+                    >
+                      <Text style={[styles.vibrationPatternText, selected && styles.vibrationPatternTextSelected]}>
+                        {method === 'standard' ? 'Standard' : 'Hanafi'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Text style={styles.fieldSectionTitle}>Prayer time adjustments</Text>
+              {prayerOptions.map((prayer) => (
+                <View key={prayer} style={styles.reminderSettingRow}>
+                  <Text style={styles.fieldSectionTitle}>{prayer}</Text>
+                  <MinuteStepper
+                    label={`${prayer} time adjustment`}
+                    value={calculationSettings.adjustments[prayer]}
+                    min={-30}
+                    max={30}
+                    onChange={(minutes) => updatePrayerAdjustment(prayer, minutes)}
+                    styles={styles}
+                    accent={colors.accent}
+                    themeMode={themeMode}
+                  />
+                </View>
+              ))}
+              <Text style={styles.sectionDescription}>
+                High-latitude handling is selected automatically for your coordinates. Mosque congregation times may differ from prayer starts.
+              </Text>
+              {!!calculationMessage && (
+                <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>{calculationMessage}</Text>
+              )}
             </View>
             <View style={styles.card}>
               <View style={styles.sectionHeading}>
@@ -2159,7 +2262,7 @@ function Home() {
             </View>
             {position && (
               <Text style={styles.muted}>
-                {calculationMethodOptions.find(({ id }) => id === calculationSettings.calculationMethod)?.label}
+                {calculationMethodLabel}
                 {' · '}{calculationSettings.asrMethod === 'hanafi' ? 'Hanafi' : 'Standard'} Asr
                 {' · '}{position.timeZoneId}
               </Text>
@@ -2182,140 +2285,155 @@ function Home() {
           </View>
         )}
         {tab === 'Directions' && (
-          <View style={styles.card}>
-            <View style={styles.sectionHeading}>
-              <MaterialCommunityIcons name="compass-outline" size={22} color={colors.accent} />
-              <Text style={styles.label}>Qibla direction</Text>
-            </View>
-            <Text style={styles.sectionDescription}>{qiblaLocationDescription}</Text>
-            <Pressable
-              accessibilityRole="button"
-              disabled={physicalLocationBusy}
-              onPress={() => void useCurrentQiblaLocation()}
-              style={styles.button}
-            >
-              <MaterialCommunityIcons name="crosshairs-gps" size={18} color="#fff" />
-              <Text style={styles.buttonText}>
-                {physicalLocationBusy
-                  ? 'Finding current location…'
-                  : physicalLocation ? 'Refresh current location' : 'Use current location'}
-              </Text>
-            </Pressable>
-            {physicalLocation && position && (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  setPhysicalLocation(undefined);
-                  setPhysicalLocationMessage('Using the saved prayer location for Qibla.');
-                }}
-                style={styles.cityResultButton}
-              >
-                <Text style={styles.cityResultName}>Use saved prayer location</Text>
-              </Pressable>
-            )}
-            {!!physicalLocationMessage && (
-              <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>
-                {physicalLocationMessage}
-              </Text>
-            )}
-            {bearing === undefined ? (
-              <View style={styles.emptyState}>
-                <MaterialCommunityIcons name="map-marker-question-outline" size={42} color={colors.iconMuted} />
-                <Text style={styles.muted}>
-                  {!qiblaPosition
-                    ? 'Set a prayer location or use your current location to find the Qibla bearing.'
-                    : (qiblaDistanceMeters ?? Infinity) < 100
-                      ? 'You are very close to the Kaaba; a precise bearing is not meaningful.'
-                      : 'A reliable Qibla bearing is unavailable for this location.'}
-                </Text>
+          <>
+            <View style={styles.card}>
+              <View style={styles.sectionHeading}>
+                <MaterialCommunityIcons name="compass-outline" size={22} color={colors.accent} />
+                <Text style={styles.label}>Qibla direction</Text>
               </View>
-            ) : (
-              <>
-                <Animated.View
-                  style={[styles.compass, {
-                    backgroundColor: compassFaceColor,
-                    borderColor: compassBorderColor,
-                  }]}
-                  accessible
-                  accessibilityLabel={`Qibla bearing ${Math.round(bearing) % 360} degrees from true north. ${turnMessage}.`}
-                >
-                  <Animated.View style={[styles.compassOuterRing, { borderColor: compassBorderColor }]} />
-                  <Animated.View style={[styles.compassInnerRing, {
-                    backgroundColor: compassInnerColor,
-                    borderColor: compassBorderColor,
-                  }]} />
-                  <Animated.View style={[styles.compassCardinals, {
-                    transform: [{ rotate: cardinalRotation }],
-                  }]}>
-                    <Animated.Text style={[styles.compassCardinal, styles.compassNorth, {
-                      transform: [{ rotate: cardinalCounterRotation }],
-                    }]}>N</Animated.Text>
-                    <Animated.Text style={[styles.compassCardinal, styles.compassEast, {
-                      transform: [{ rotate: cardinalCounterRotation }],
-                    }]}>E</Animated.Text>
-                    <Animated.Text style={[styles.compassCardinal, styles.compassSouth, {
-                      transform: [{ rotate: cardinalCounterRotation }],
-                    }]}>S</Animated.Text>
-                    <Animated.Text style={[styles.compassCardinal, styles.compassWest, {
-                      transform: [{ rotate: cardinalCounterRotation }],
-                    }]}>W</Animated.Text>
-                  </Animated.View>
-                  <Animated.View style={[styles.qiblaMarkerLayer, {
-                    transform: [{ rotate: compassRotation }],
-                  }]}>
-                    <View style={styles.qiblaMarkerPosition}>
-                      {qiblaAligned && (
-                        <Animated.View
-                          pointerEvents="none"
-                          style={[styles.alignmentHalo, {
-                            opacity: alignmentOpacity,
-                            transform: [{ scale: alignmentScale }],
-                          }]}
-                        />
-                      )}
-                      <Animated.View style={[styles.qiblaMarker, qiblaAligned && styles.qiblaMarkerAligned, {
-                        transform: [
-                          { rotate: markerCounterRotation },
-                          { scale: markerScale },
-                        ],
-                      }]}>
-                        <FontAwesome6 name="kaaba" size={18} color={qiblaAligned ? '#D32F2F' : '#fff'} />
-                      </Animated.View>
-                    </View>
-                  </Animated.View>
-                  <Animated.View style={[styles.compassNeedle, {
-                    transform: [{ rotate: compassRotation }],
-                  }]}>
-                    <View style={styles.needleShaft} />
-                    <View style={styles.needleNorth} />
-                  </Animated.View>
-                  <View style={styles.compassPivot} />
-                </Animated.View>
-                <View style={[styles.turnReadout, qiblaAligned && styles.turnReadoutAligned]}>
-                  <MaterialCommunityIcons
-                    name={turnDegrees === undefined ? 'compass-outline' : Math.abs(turnDegrees) <= 2 ? 'check-circle-outline' : turnDegrees > 0 ? 'rotate-right' : 'rotate-left'}
-                    size={22}
-                    color={colors.accent}
-                  />
-                  <Text style={styles.turnValue}>{turnMessage}</Text>
-                </View>
-                <Text style={styles.bearingCaption}>
-                  Qibla bearing {Math.round(bearing) % 360}° from true north
-                </Text>
-                <View style={styles.directionHint}>
-                  <MaterialCommunityIcons name="information-outline" size={18} color={colors.iconMuted} />
-                  <Text style={[styles.muted, styles.directionHintText]}>
-                    {directionHintMessage}
+              {bearing === undefined ? (
+                <View style={styles.emptyState}>
+                  <MaterialCommunityIcons name="map-marker-question-outline" size={42} color={colors.iconMuted} />
+                  <Text style={styles.muted}>
+                    {!qiblaPosition
+                      ? 'Set a prayer location or use your current location to find the Qibla bearing.'
+                      : (qiblaDistanceMeters ?? Infinity) < 100
+                        ? 'You are very close to the Kaaba; a precise bearing is not meaningful.'
+                        : 'A reliable Qibla bearing is unavailable for this location.'}
                   </Text>
                 </View>
-              </>
-            )}
-          </View>
+              ) : (
+                <>
+                  <Animated.View
+                    style={[styles.compass, {
+                      backgroundColor: compassFaceColor,
+                      borderColor: compassBorderColor,
+                    }]}
+                    accessible
+                    accessibilityLabel={`Qibla bearing ${Math.round(bearing) % 360} degrees from true north. ${turnMessage}.`}
+                  >
+                    <Animated.View style={[styles.compassOuterRing, { borderColor: compassBorderColor }]} />
+                    <Animated.View style={[styles.compassInnerRing, {
+                      backgroundColor: compassInnerColor,
+                      borderColor: compassBorderColor,
+                    }]} />
+                    <Animated.View style={[styles.compassCardinals, {
+                      transform: [{ rotate: cardinalRotation }],
+                    }]}>
+                      <Animated.Text style={[styles.compassCardinal, styles.compassNorth, {
+                        transform: [{ rotate: cardinalCounterRotation }],
+                      }]}>N</Animated.Text>
+                      <Animated.Text style={[styles.compassCardinal, styles.compassEast, {
+                        transform: [{ rotate: cardinalCounterRotation }],
+                      }]}>E</Animated.Text>
+                      <Animated.Text style={[styles.compassCardinal, styles.compassSouth, {
+                        transform: [{ rotate: cardinalCounterRotation }],
+                      }]}>S</Animated.Text>
+                      <Animated.Text style={[styles.compassCardinal, styles.compassWest, {
+                        transform: [{ rotate: cardinalCounterRotation }],
+                      }]}>W</Animated.Text>
+                    </Animated.View>
+                    <Animated.View style={[styles.qiblaMarkerLayer, {
+                      transform: [{ rotate: compassRotation }],
+                    }]}>
+                      <View style={styles.qiblaMarkerPosition}>
+                        {qiblaAligned && (
+                          <Animated.View
+                            pointerEvents="none"
+                            style={[styles.alignmentHalo, {
+                              opacity: alignmentOpacity,
+                              transform: [{ scale: alignmentScale }],
+                            }]}
+                          />
+                        )}
+                        <Animated.View style={[styles.qiblaMarker, qiblaAligned && styles.qiblaMarkerAligned, {
+                          transform: [
+                            { rotate: markerCounterRotation },
+                            { scale: markerScale },
+                          ],
+                        }]}>
+                          <FontAwesome6 name="kaaba" size={18} color={qiblaAligned ? '#D32F2F' : '#fff'} />
+                        </Animated.View>
+                      </View>
+                    </Animated.View>
+                    <Animated.View style={[styles.compassNeedle, {
+                      transform: [{ rotate: compassRotation }],
+                    }]}>
+                      <View style={styles.needleShaft} />
+                      <View style={styles.needleNorth} />
+                    </Animated.View>
+                    <View style={styles.compassPivot} />
+                  </Animated.View>
+                  <View style={[styles.turnReadout, qiblaAligned && styles.turnReadoutAligned]}>
+                    <MaterialCommunityIcons
+                      name={turnDegrees === undefined ? 'compass-outline' : Math.abs(turnDegrees) <= 2 ? 'check-circle-outline' : turnDegrees > 0 ? 'rotate-right' : 'rotate-left'}
+                      size={22}
+                      color={colors.accent}
+                    />
+                    <Text style={styles.turnValue}>{turnMessage}</Text>
+                  </View>
+                  <Text style={styles.bearingCaption}>
+                    Qibla bearing {Math.round(bearing) % 360}° from true north
+                  </Text>
+                  <View style={styles.directionHint}>
+                    <MaterialCommunityIcons name="information-outline" size={18} color={colors.iconMuted} />
+                    <Text style={[styles.muted, styles.directionHintText]}>
+                      {directionHintMessage}
+                    </Text>
+                  </View>
+                </>
+              )}
+            </View>
+            <View style={styles.directionLocation}>
+              <View style={styles.sectionHeading}>
+                <MaterialCommunityIcons name="map-marker-outline" size={16} color={colors.accent} />
+                <Text style={[styles.label, styles.directionLocationLabel]}>{qiblaLocationLabel}</Text>
+              </View>
+              {qiblaPosition && (
+                <Text style={styles.locationSource}>
+                  {qiblaPosition.latitude.toFixed(5)}°, {qiblaPosition.longitude.toFixed(5)}°
+                  {!physicalLocation && position ? ` · ${position.timeZoneId}` : ''}
+                </Text>
+              )}
+              <View style={styles.directionLocationActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: physicalLocationBusy }}
+                  disabled={physicalLocationBusy}
+                  onPress={() => void useCurrentQiblaLocation()}
+                  style={styles.directionLocationAction}
+                >
+                  <MaterialCommunityIcons name="crosshairs-gps" size={16} color={colors.accent} />
+                  <Text style={styles.directionLocationActionText}>
+                    {physicalLocationBusy ? 'Finding location…' : physicalLocation ? 'Refresh location' : 'Use current location'}
+                  </Text>
+                </Pressable>
+                {physicalLocation && position && (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setPhysicalLocation(undefined);
+                      setPhysicalLocationMessage('Using the saved prayer location for Qibla.');
+                    }}
+                    style={styles.directionLocationAction}
+                  >
+                    <Text style={styles.directionLocationActionText}>Use saved location</Text>
+                  </Pressable>
+                )}
+              </View>
+              {!!physicalLocationMessage && (
+                <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>
+                  {physicalLocationMessage}
+                </Text>
+              )}
+            </View>
+          </>
         )}
       </Animated.ScrollView>
       <Animated.View
         accessibilityRole="tablist"
-        style={[styles.navigation, { opacity: themeTransition }]}
+        style={[styles.navigation, { opacity: themeTransition },
+          tab === 'Settings' && settingsKeyboardVisible && styles.hiddenNavigation]}
       >
         {tabs.map((item) => {
           const selectionProgress = tabSelectionProgress[item];
@@ -2324,7 +2442,10 @@ function Home() {
               key={item}
               accessibilityRole="tab"
               accessibilityState={{ selected: tab === item }}
-              onPress={() => setTab(item)}
+              onPress={() => {
+                if (item !== 'Settings') setCalculationMethodsExpanded(false);
+                setTab(item);
+              }}
               style={styles.tab}
             >
               <Animated.View
@@ -2366,6 +2487,78 @@ function Home() {
           onFinish={() => setSplashVisible(false)}
         />
       )}
+    </View>
+  );
+}
+
+function MinuteStepper({ label, value, min, max, onChange, styles, accent, themeMode }: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (minutes: number) => void;
+  styles: ReturnType<typeof createStyles>;
+  accent: string;
+  themeMode: ThemeMode;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const signed = min < 0;
+  const displayed = signed && value > 0 ? `+${value}` : String(value);
+
+  function parseMinutes(text: string) {
+    const normalized = text.trim().replace('−', '-');
+    if (!/^[+-]?\d+$/.test(normalized)) return value;
+    return Math.min(max, Math.max(min, Number(normalized)));
+  }
+
+  const current = draft === null ? value : parseMinutes(draft);
+
+  function step(delta: number) {
+    const minutes = Math.min(max, Math.max(min, current + delta));
+    if (draft !== null) setDraft(String(minutes));
+    else if (minutes !== value) onChange(minutes);
+  }
+
+  return (
+    <View style={styles.reminderStepper}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Decrease ${label} by one minute`}
+        disabled={current <= min}
+        onPress={() => step(-1)}
+        style={styles.stepperButton}
+      >
+        <MaterialCommunityIcons name="minus" size={18} color={accent} />
+      </Pressable>
+      <View style={styles.minuteField}>
+        <TextInput
+          accessibilityLabel={`${label} in minutes`}
+          accessibilityHint={`Enter a whole number from ${min} to ${max}`}
+          keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : signed ? 'numeric' : 'number-pad'}
+          keyboardAppearance={themeMode}
+          returnKeyType="done"
+          selectTextOnFocus
+          value={draft ?? displayed}
+          onFocus={() => setDraft(displayed)}
+          onChangeText={setDraft}
+          onEndEditing={({ nativeEvent }) => {
+            const minutes = parseMinutes(nativeEvent.text);
+            setDraft(null);
+            if (minutes !== value) onChange(minutes);
+          }}
+          style={styles.minuteInput}
+        />
+        <Text style={styles.minuteUnit}>min</Text>
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Increase ${label} by one minute`}
+        disabled={current >= max}
+        onPress={() => step(1)}
+        style={styles.stepperButton}
+      >
+        <MaterialCommunityIcons name="plus" size={18} color={accent} />
+      </Pressable>
     </View>
   );
 }
@@ -2463,9 +2656,20 @@ function DroppingCountdownCharacter({
 
 type AppStyleDefinition = ViewStyle & TextStyle;
 
+const pageGradients = StyleSheet.create({
+  dark: {
+    backgroundColor: '#101512',
+    backgroundImage: 'linear-gradient(155deg, #203E31 0%, #152820 42%, #101512 100%)',
+  },
+  light: {
+    backgroundColor: '#F1F5EF',
+    backgroundImage: 'linear-gradient(155deg, #E0EFE2 0%, #F1F5EF 46%, #F7F1E5 100%)',
+  },
+});
+
 const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   appRoot: { flex: 1 },
-  page: { flex: 1, backgroundColor: '#f1f5ef' },
+  page: { flex: 1 },
   screenMotion: { flex: 1 },
   content: { padding: 20, paddingTop: 16, paddingBottom: 28, gap: 18, width: '100%', maxWidth: 600, alignSelf: 'center' },
   brandIdentity: { flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -2489,6 +2693,11 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   sectionDescription: { color: '#718278', fontSize: 12, lineHeight: 17 },
   settingsLocationSummary: { backgroundColor: '#f5f8f4', borderRadius: 16, padding: 13,
     gap: 8, borderWidth: 1, borderColor: '#e5ece4' },
+  settingsLocationFooter: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  settingsLocationTimeZone: { flex: 1, paddingBottom: 6 },
+  settingsLocationRefresh: {
+    width: 28, height: 28, alignItems: 'center', justifyContent: 'center',
+  },
   locationMeta: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 2 },
   locationMetaText: { color: '#718278', fontSize: 12, flexShrink: 1 },
   locationEmpty: { flexDirection: 'row', alignItems: 'center', gap: 9,
@@ -2500,8 +2709,15 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   inputLabel: { color: '#718278', fontSize: 12, fontWeight: '600' },
   input: { flex: 1, minWidth: 0, backgroundColor: '#f8faf7', borderWidth: 1, borderColor: '#dce6dc',
     borderRadius: 12, paddingHorizontal: 11, paddingVertical: 11, color: '#17352c', fontSize: 14 },
-  cityResultButton: { backgroundColor: '#f5f8f4', borderWidth: 1, borderColor: '#dce6dc',
-    borderRadius: 12, padding: 12, gap: 3 },
+  citySearchSection: { gap: 8 },
+  citySearchInput: { flex: 0 },
+  dropdown: { backgroundColor: '#f5f8f4', borderWidth: 1, borderColor: '#dce6dc', borderRadius: 12, overflow: 'hidden' },
+  dropdownOption: { minHeight: 48, padding: 12, gap: 3 },
+  dropdownDivider: { borderTopWidth: 1, borderColor: '#dce6dc' },
+  calculationMethodRow: {
+    minHeight: 48, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 8,
+  },
+  calculationMethodName: { flex: 1 },
   cityResultName: { color: '#17352c', fontSize: 14, fontWeight: '700' },
   cityResultZone: { color: '#718278', fontSize: 12 },
   clearLocationButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
@@ -2555,8 +2771,12 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   reminderStepper: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stepperButton: { width: 32, height: 32, borderRadius: 11, backgroundColor: '#fff',
     borderWidth: 1, borderColor: '#d8e4d8', alignItems: 'center', justifyContent: 'center' },
-  reminderValue: { minWidth: 52, color: '#235341', fontSize: 13, fontWeight: '800', textAlign: 'center',
+  minuteField: { flexDirection: 'row', alignItems: 'center', minHeight: 40, paddingRight: 8,
+    borderWidth: 1, borderColor: '#dce6dc', borderRadius: 11, backgroundColor: '#f8faf7' },
+  minuteInput: { width: 44, paddingHorizontal: 4, paddingVertical: 6,
+    color: '#17352c', fontSize: 14, fontWeight: '800', textAlign: 'center',
     fontVariant: ['tabular-nums'] },
+  minuteUnit: { color: '#596c60', fontSize: 12 },
   vibrationSettingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   vibrationPatternList: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
   vibrationPattern: { flex: 1, minWidth: 0, minHeight: 44, alignItems: 'center', justifyContent: 'center',
@@ -2572,20 +2792,31 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   muted: { color: '#596c60', fontSize: 14, lineHeight: 21 },
   locationCard: {
     backgroundColor: '#e5efe5',
-    borderRadius: 22,
-    padding: 18,
-    gap: 12,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 3,
+    gap: 4,
     borderWidth: 1,
     borderColor: '#d8e6d9',
   },
+  prayerLocationRow: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 8 },
+  prayerLocationFlag: { fontSize: 34 },
+  prayerLocationDetails: { flex: 1, gap: 2 },
+  prayerLocationAccessory: { minWidth: 44, minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },
   directionLocation: {
     backgroundColor: '#e5efe5',
-    borderRadius: 18,
-    padding: 14,
-    gap: 8,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 4,
+    gap: 3,
     borderWidth: 1,
     borderColor: '#d8e6d9',
   },
+  directionLocationLabel: { flex: 1, fontSize: 13 },
+  directionLocationActions: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 16 },
+  directionLocationAction: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  directionLocationActionText: { color: '#235341', fontSize: 13, fontWeight: '700' },
   placeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   placeInfo: { flex: 1, gap: 2 },
   placeName: { color: '#17352c', fontSize: 25, fontWeight: '800', letterSpacing: -0.4 },
@@ -2852,6 +3083,7 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   directionHint: { width: '100%', flexDirection: 'row', alignItems: 'flex-start', gap: 8,
     backgroundColor: '#f1f5ef', borderRadius: 14, padding: 12, marginTop: 4 },
   directionHintText: { flex: 1, flexShrink: 1 },
+  hiddenNavigation: { display: 'none' },
   navigation: { flexDirection: 'row', gap: 6, paddingHorizontal: 12, paddingVertical: 10,
     borderTopWidth: 1, borderColor: '#e1e9e1', backgroundColor: '#fff' },
   tab: { flex: 1, minHeight: 54, gap: 3, alignItems: 'center', justifyContent: 'center',
@@ -2921,7 +3153,7 @@ const darkTextColors: Record<string, string> = {
   '#596c60': '#a1ada5',
   '#65796d': '#a1ada5',
   '#6a7c70': '#929d96',
-  '#718278': '#a1a7a3',
+  '#718278': '#bbc6bf',
   '#77867d': '#a1a7a3',
   '#527466': '#a1ada5',
   '#80554b': '#e69b8a',
@@ -2965,7 +3197,6 @@ function createStyles(themeMode: ThemeMode) {
           if (typeof value !== 'string' || !value.startsWith('#')) return [property, value];
           const color = value.toLowerCase();
           if (property === 'backgroundColor') {
-            if (styleName === 'page') return [property, '#101512'];
             return [property, darkBackgroundColors[color] ?? color];
           }
           if (property === 'color') return [property, darkTextColors[color] ?? value];

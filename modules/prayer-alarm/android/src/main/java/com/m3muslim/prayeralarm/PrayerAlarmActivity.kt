@@ -22,6 +22,9 @@ import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -32,7 +35,6 @@ class PrayerAlarmActivity : Activity() {
   private val clockHandler = Handler(Looper.getMainLooper())
   private var activeTimeZone: TimeZone = TimeZone.getDefault()
   private var emblemAnimator: AnimatorSet? = null
-  private var buttonPulseAnimator: AnimatorSet? = null
   private var playbackEndedReceiverRegistered = false
 
   private val clockTick = object : Runnable {
@@ -53,7 +55,9 @@ class PrayerAlarmActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     configureLockScreenWindow()
+    WindowCompat.setDecorFitsSystemWindows(window, false)
     setContentView(R.layout.activity_prayer_alarm)
+    applySafeInsets(findViewById(R.id.alarm_root))
     bindAlarmContent(intent)
     findViewById<Button>(R.id.alarm_stop_button).setOnClickListener {
       stopAzanAndClose()
@@ -89,7 +93,6 @@ class PrayerAlarmActivity : Activity() {
 
   override fun onDestroy() {
     emblemAnimator?.cancel()
-    buttonPulseAnimator?.cancel()
     clockHandler.removeCallbacks(clockTick)
     unregisterPlaybackEndedReceiver()
     super.onDestroy()
@@ -130,6 +133,21 @@ class PrayerAlarmActivity : Activity() {
     )
   }
 
+  private fun applySafeInsets(root: View) {
+    val left = root.paddingLeft
+    val top = root.paddingTop
+    val right = root.paddingRight
+    val bottom = root.paddingBottom
+    ViewCompat.setOnApplyWindowInsetsListener(root) { view, windowInsets ->
+      val safe = windowInsets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+      )
+      view.setPadding(left + safe.left, top + safe.top, right + safe.right, bottom + safe.bottom)
+      windowInsets
+    }
+    ViewCompat.requestApplyInsets(root)
+  }
+
   private fun bindAlarmContent(sourceIntent: Intent?) {
     val prefs = getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE)
     val widgetData = try {
@@ -152,7 +170,6 @@ class PrayerAlarmActivity : Activity() {
       .ifBlank { widgetData?.optString("locationLabel").orEmpty() }
 
     findViewById<TextView>(R.id.alarm_prayer_name).text = prayer
-    findViewById<TextView>(R.id.alarm_prayer_time).text = formatTime(triggerAt, activeTimeZone)
 
     val locationView = findViewById<TextView>(R.id.alarm_location)
     if (locationLabel.isNotBlank() && locationLabel != "Set your location") {
@@ -181,7 +198,7 @@ class PrayerAlarmActivity : Activity() {
   }
 
   private fun formatTime(timestamp: Long, timeZone: TimeZone): String =
-    SimpleDateFormat("h:mm a", Locale.getDefault()).apply {
+    SimpleDateFormat("h:mm", Locale.getDefault()).apply {
       this.timeZone = timeZone
     }.format(Date(timestamp))
 
@@ -212,34 +229,15 @@ class PrayerAlarmActivity : Activity() {
       start()
     }
 
-    val stopButton = findViewById<View>(R.id.alarm_stop_button)
-    val buttonScaleX = ObjectAnimator.ofFloat(stopButton, View.SCALE_X, 1f, 1.02f, 1f).apply {
-      duration = 1800L
-      repeatCount = ValueAnimator.INFINITE
-      interpolator = LinearInterpolator()
-    }
-    val buttonScaleY = ObjectAnimator.ofFloat(stopButton, View.SCALE_Y, 1f, 1.02f, 1f).apply {
-      duration = 1800L
-      repeatCount = ValueAnimator.INFINITE
-      interpolator = LinearInterpolator()
-    }
-    buttonPulseAnimator = AnimatorSet().apply {
-      playTogether(buttonScaleX, buttonScaleY)
-      start()
-    }
-
     val animatedViews = listOf(
       findViewById<View>(R.id.alarm_eyebrow),
       findViewById<View>(R.id.alarm_prayer_name),
-      findViewById<View>(R.id.alarm_prayer_time_pill),
       findViewById<View>(R.id.alarm_quote_card),
     )
     animatedViews.forEachIndexed { index, view ->
       view.alpha = 0f
-      view.translationY = 26f
       view.animate()
         .alpha(1f)
-        .translationY(0f)
         .setStartDelay(index * 90L)
         .setDuration(420L)
         .setInterpolator(DecelerateInterpolator())

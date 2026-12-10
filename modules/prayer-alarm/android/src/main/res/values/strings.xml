@@ -1,4 +1,5 @@
 <resources>
+  <string name="prayer_widget_interval_progress">Progress through the current prayer interval</string>
   <string name="prayer_times_widget_label">Prayer Day Curve</string>
   <string name="prayer_times_widget_description">A live sun curve, next prayer, and Hijri date for today.</string>
   <string name="prayer_countdown_widget_label">Prayer Countdown</string>

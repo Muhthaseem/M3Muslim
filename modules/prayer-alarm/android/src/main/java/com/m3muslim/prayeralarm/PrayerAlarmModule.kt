@@ -54,5 +54,18 @@ class PrayerAlarmModule : Module() {
       context.startActivity(intent)
       true
     }
+
+    Function("canOpenAlarmOverApps") {
+      Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || Settings.canDrawOverlays(context)
+    }
+
+    Function("requestAlarmOverAppsAccess") {
+      val intent = Intent(
+        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+        Uri.parse("package:${context.packageName}")
+      ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(intent)
+      true
+    }
   }
 }

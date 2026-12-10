@@ -35,6 +35,15 @@ class PrayerTimesWidgetProvider : AppWidgetProvider() {
     PrayerClockWeatherWidgetProvider.cancelRefreshIfUnused(context)
   }
 
+  override fun onAppWidgetOptionsChanged(
+    context: Context,
+    appWidgetManager: AppWidgetManager,
+    appWidgetId: Int,
+    newOptions: android.os.Bundle
+  ) {
+    updateAll(context)
+  }
+
   override fun onReceive(context: Context, intent: Intent) {
     super.onReceive(context, intent)
     if (intent.action == ACTION_REFRESH ||
@@ -108,10 +117,10 @@ class PrayerTimesWidgetProvider : AppWidgetProvider() {
       val hijriDate = formatHijriDate(now, timeZone)
       val location = data?.optString("locationLabel").orEmpty()
         .ifBlank { "Set your location" }
-      val countdown = upcoming?.let { formatRemaining(it.second - now) } ?: "Open M3 Muslim"
-      val prayerName = upcoming?.first ?: "Prayer times"
+      val countdown = upcoming?.let { formatRemaining(it.second - now) }.orEmpty()
+      val prayerName = upcoming?.let { "Next · ${it.first}" } ?: "Prayer Day Curve"
       val prayerTime = upcoming?.second?.let { formatPrayerTime(it, timeZone) }.orEmpty()
-      val timeline = PrayerTimelineChart.render(today, now, upcoming)
+      val timeline = PrayerTimelineChart.render(today, now, upcoming, timeZone)
 
       ids.forEach { id ->
         val views = RemoteViews(context.packageName, R.layout.prayer_times_widget_graph)
@@ -120,8 +129,20 @@ class PrayerTimesWidgetProvider : AppWidgetProvider() {
         views.setTextViewText(R.id.widget_location, location)
         views.setTextViewText(R.id.widget_prayer_name, prayerName)
         views.setTextViewText(R.id.widget_prayer_time, prayerTime)
+        views.setTextViewText(R.id.widget_current_time, "Now · ${formatPrayerTime(now, timeZone)}")
         views.setTextViewText(R.id.widget_countdown, countdown)
-        views.setImageViewBitmap(R.id.widget_timeline, timeline)
+        views.setViewVisibility(R.id.widget_current_time, if (timeline == null) android.view.View.GONE else android.view.View.VISIBLE)
+        views.setViewVisibility(R.id.widget_timeline, if (timeline == null) android.view.View.GONE else android.view.View.VISIBLE)
+        views.setViewVisibility(R.id.widget_chart_empty, if (timeline == null) android.view.View.VISIBLE else android.view.View.GONE)
+        views.setTextViewText(R.id.widget_chart_empty, if (today == null && upcoming == null) {
+          "Open M3 Muslim to load prayer times"
+        } else {
+          "Today's curve is unavailable"
+        })
+        if (timeline != null) {
+          views.setImageViewBitmap(R.id.widget_timeline, timeline)
+          views.setContentDescription(R.id.widget_timeline, "Prayer-day curve with sunrise and prayer markers. Current time ${formatPrayerTime(now, timeZone)}.")
+        }
         views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, id))
         manager.updateAppWidget(id, views)
       }
@@ -163,9 +184,9 @@ class PrayerTimesWidgetProvider : AppWidgetProvider() {
       val hours = minutes / 60
       val remainingMinutes = minutes % 60
       return when {
-        hours > 0 && remainingMinutes > 0 -> "$hours hr, $remainingMinutes min"
-        hours > 0 -> "$hours hr"
-        else -> "$remainingMinutes min"
+        hours > 0 && remainingMinutes > 0 -> "${hours}h ${remainingMinutes}m left"
+        hours > 0 -> "${hours}h left"
+        else -> "${remainingMinutes}m left"
       }
     }
 

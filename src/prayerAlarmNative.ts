@@ -10,11 +10,14 @@ type PrayerAlarmNativeModule = {
   requestPrayerCountdownWidgetPin: (automatic: boolean) => boolean;
   canUseFullScreenIntent?: () => boolean;
   requestFullScreenIntentAccess?: () => boolean;
+  canOpenAlarmOverApps?: () => boolean;
+  requestAlarmOverAppsAccess?: () => boolean;
 };
 
 const nativeModule = requireOptionalNativeModule<PrayerAlarmNativeModule>('M3MuslimPrayerAlarm');
 
 export const prayerAlarmNativeAvailable = nativeModule !== null;
+export const alarmOverAppsAccessAvailable = typeof nativeModule?.requestAlarmOverAppsAccess === 'function';
 
 export function ensurePrayerAlarmChannels() {
   nativeModule?.ensureNotificationChannels();
@@ -46,4 +49,12 @@ export function canUseFullScreenIntent() {
 
 export function requestFullScreenIntentAccess() {
   return nativeModule?.requestFullScreenIntentAccess?.() ?? false;
+}
+
+export function canOpenAlarmOverApps() {
+  return nativeModule?.canOpenAlarmOverApps?.() ?? false;
+}
+
+export function requestAlarmOverAppsAccess() {
+  return nativeModule?.requestAlarmOverAppsAccess?.() ?? false;
 }

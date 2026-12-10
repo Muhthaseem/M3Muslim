@@ -1,8 +1,9 @@
 <resources>
+  <color name="prayer_widget_mint">#8FE5B8</color>
   <color name="prayer_alarm_bg">#0A120E</color>
   <color name="prayer_widget_gold">#E8AE42</color>
   <color name="prayer_widget_green">#42C58A</color>
-  <color name="prayer_widget_secondary">#A1A7A3</color>
+  <color name="prayer_widget_secondary">#BCCBC3</color>
   <color name="prayer_widget_text">#F4F5F4</color>
-  <color name="prayer_widget_track">#29322E</color>
+  <color name="prayer_widget_track">#31483D</color>
 </resources>

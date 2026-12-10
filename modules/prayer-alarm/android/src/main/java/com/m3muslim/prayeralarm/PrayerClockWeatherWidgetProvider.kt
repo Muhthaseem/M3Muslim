@@ -10,14 +10,13 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.widget.RemoteViews
-import android.icu.text.SimpleDateFormat as IcuSimpleDateFormat
-import android.icu.util.IslamicCalendar
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.roundToInt
 
 class PrayerClockWeatherWidgetProvider : AppWidgetProvider() {
   override fun onUpdate(
@@ -117,11 +116,14 @@ class PrayerClockWeatherWidgetProvider : AppWidgetProvider() {
       val date = SimpleDateFormat("MMM d", Locale.getDefault()).apply {
         this.timeZone = timeZone
       }.format(Date(now))
-      val hijriDate = formatHijriDate(now, timeZone)
+      val hijriDate = PrayerTimesWidgetProvider.formatHijriDate(now, timeZone)
       val location = data.optString("locationLabel").ifBlank { "Set your location" }
-      val nextPrayerText = nextPrayer?.let {
-        "${PrayerTimesWidgetProvider.formatRemaining(it.second - now)} until ${it.first}"
-      } ?: "Open M3 Muslim for prayer times"
+      val compactTime = SimpleDateFormat("HH:mm", Locale.getDefault()).apply {
+        this.timeZone = timeZone
+      }
+      val nextPrayerText = nextPrayer?.let { "${it.first} · ${compactTime.format(Date(it.second))}" }
+        ?: "Prayer Countdown"
+      val countdown = nextPrayer?.let { PrayerTimesWidgetProvider.formatRemaining(it.second - now) }.orEmpty()
 
       ids.forEach { id ->
         val views = RemoteViews(context.packageName, R.layout.prayer_times_widget)
@@ -129,14 +131,13 @@ class PrayerClockWeatherWidgetProvider : AppWidgetProvider() {
         views.setTextViewText(R.id.widget_hijri, hijriDate)
         views.setTextViewText(R.id.widget_location, location)
         views.setTextViewText(R.id.widget_next_prayer, nextPrayerText)
-        views.setImageViewResource(R.id.widget_prayer_icon, prayerIcon(nextPrayer?.first))
-        views.setImageViewBitmap(R.id.widget_progress, PrayerProgressIndicator.render(progress))
-        setPrayerTime(views, prayers, "Fajr", R.id.fajr_label, R.id.fajr_time, nextPrayer?.first)
-        setPrayerTime(views, prayers, "Sunrise", R.id.sunrise_label, R.id.sunrise_time, nextPrayer?.first)
-        setPrayerTime(views, prayers, "Dhuhr", R.id.dhuhr_label, R.id.dhuhr_time, nextPrayer?.first)
-        setPrayerTime(views, prayers, "Asr", R.id.asr_label, R.id.asr_time, nextPrayer?.first)
-        setPrayerTime(views, prayers, "Maghrib", R.id.maghrib_label, R.id.maghrib_time, nextPrayer?.first)
-        setPrayerTime(views, prayers, "Isha", R.id.isha_label, R.id.isha_time, nextPrayer?.first)
+        views.setTextViewText(R.id.widget_countdown, countdown)
+        views.setProgressBar(R.id.widget_progress, 100, (progress * 100).roundToInt(), false)
+        setPrayerTime(views, prayers, "Fajr", R.id.fajr_label, R.id.fajr_time, nextPrayer, compactTime)
+        setPrayerTime(views, prayers, "Dhuhr", R.id.dhuhr_label, R.id.dhuhr_time, nextPrayer, compactTime)
+        setPrayerTime(views, prayers, "Asr", R.id.asr_label, R.id.asr_time, nextPrayer, compactTime)
+        setPrayerTime(views, prayers, "Maghrib", R.id.maghrib_label, R.id.maghrib_time, nextPrayer, compactTime)
+        setPrayerTime(views, prayers, "Isha", R.id.isha_label, R.id.isha_time, nextPrayer, compactTime)
         views.setOnClickPendingIntent(
           R.id.widget_root,
           PrayerTimesWidgetProvider.openAppIntent(context, id + 10_000)
@@ -208,45 +209,24 @@ class PrayerClockWeatherWidgetProvider : AppWidgetProvider() {
       prayer: String,
       labelId: Int,
       timeId: Int,
-      nextPrayer: String?
+      nextPrayer: Pair<String, Long>?,
+      timeFormat: SimpleDateFormat
     ) {
-      var time = "--"
-      var label = prayer.take(3).uppercase(Locale.ROOT)
+      var timestamp = 0L
       if (prayers != null) {
         for (index in 0 until prayers.length()) {
           val item = prayers.optJSONObject(index) ?: continue
           if (item.optString("key") == prayer) {
-            time = item.optString("time", "--")
-            label = item.optString("label", label)
+            timestamp = item.optLong("triggerAt")
             break
           }
         }
       }
-      val isNext = nextPrayer.equals(prayer, ignoreCase = true)
-      val color = Color.parseColor(if (isNext) "#42C58A" else "#A1A7A3")
-      views.setTextViewText(labelId, label)
+      val isNext = nextPrayer?.first == prayer && nextPrayer.second == timestamp
+      val color = Color.parseColor(if (isNext) "#8FE5B8" else "#BCCBC3")
       views.setTextColor(labelId, color)
-      views.setTextViewText(timeId, time)
-      views.setTextColor(timeId, if (isNext) Color.WHITE else color)
-    }
-
-    private fun prayerIcon(prayer: String?): Int = when (prayer?.lowercase(Locale.ROOT)) {
-      "fajr" -> R.drawable.ic_prayer_widget_chart_fajr
-      "dhuhr" -> R.drawable.ic_prayer_widget_chart_dhuhr
-      "asr" -> R.drawable.ic_prayer_widget_chart_asr
-      "maghrib" -> R.drawable.ic_prayer_widget_chart_maghrib
-      "isha" -> R.drawable.ic_prayer_widget_chart_isha
-      else -> R.drawable.ic_prayer_widget_sun
-    }
-
-    private fun formatHijriDate(timestamp: Long, timeZone: TimeZone): String {
-      val calendar = IslamicCalendar().apply {
-        this.timeZone = android.icu.util.TimeZone.getTimeZone(timeZone.id)
-        timeInMillis = timestamp
-      }
-      return IcuSimpleDateFormat("d MMM", Locale.getDefault()).apply {
-        this.calendar = calendar
-      }.format(Date(timestamp))
+      views.setTextViewText(timeId, if (timestamp > 0L) timeFormat.format(Date(timestamp)) else "—")
+      views.setTextColor(timeId, if (isNext) color else Color.WHITE)
     }
   }
 }

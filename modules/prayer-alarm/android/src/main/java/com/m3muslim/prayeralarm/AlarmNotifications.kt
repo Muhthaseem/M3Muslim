@@ -72,6 +72,8 @@ internal object AlarmNotifications {
       .setContentText("Azan is playing")
       .setContentIntent(alarmPendingIntent)
       .setFullScreenIntent(alarmPendingIntent, true)
+      .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+      .addAction(android.R.drawable.ic_menu_view, "Open alarm", alarmPendingIntent)
       .addAction(android.R.drawable.ic_media_pause, "Stop", stopIntent)
       .setCategory(NotificationCompat.CATEGORY_ALARM)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
