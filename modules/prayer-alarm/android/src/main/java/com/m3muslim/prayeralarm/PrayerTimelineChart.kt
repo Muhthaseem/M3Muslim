@@ -3,11 +3,11 @@ package com.m3muslim.prayeralarm
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.Shader
 import android.graphics.Typeface
+import android.appwidget.AppWidgetManager
+import android.os.Bundle
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -19,10 +19,8 @@ import kotlin.math.sin
 
 internal object PrayerTimelineChart {
   private const val WIDTH = 480
-  private const val HEIGHT = 136
   private const val LEFT = 12f
   private const val RIGHT = 468f
-  private const val HORIZON = 88f
   private const val PEAK = 13f
   private const val MINT = 0xFF8FE5B8.toInt()
   private const val GOLD = 0xFFF1CD83.toInt()
@@ -34,11 +32,23 @@ internal object PrayerTimelineChart {
 
   private data class Event(val name: String, val time: Long)
 
+  fun heightForWidget(options: Bundle, besideClock: Boolean): Int {
+    val widgetWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+    val widgetHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+    if (widgetWidth <= 0 || widgetHeight <= 0) return if (besideClock) 245 else 145
+    val contentWidth = (widgetWidth - 20).coerceAtLeast(1)
+    val chartWidth = if (besideClock) contentWidth * 0.625f - 4 else contentWidth.toFloat()
+    val chartHeight = widgetHeight - if (besideClock) 34 else 75
+    return (chartHeight * WIDTH / chartWidth.coerceAtLeast(1f)).toInt()
+      .coerceIn(if (besideClock) 145 else 105, 480)
+  }
+
   fun render(
     daySchedule: JSONObject?,
     now: Long,
     nextPrayer: Pair<String, Long>?,
     timeZone: TimeZone,
+    height: Int,
     withAzanTimes: Boolean = false
   ): Bitmap? {
     val prayers = daySchedule?.optJSONArray("prayers") ?: return null
@@ -63,8 +73,7 @@ internal object PrayerTimelineChart {
     val sunset = daySchedule.optLong("sunsetAt").takeIf { it in (sunrise + 1) until dayEnd }
       ?: events.firstOrNull { it.name == "Maghrib" && it.time > sunrise }?.time
       ?: return null
-    val horizon = if (withAzanTimes) 126f else HORIZON
-    val height = if (withAzanTimes) 210 else HEIGHT
+    val horizon = height - if (withAzanTimes) 83f else 48f
     val labelledEvents = if (withAzanTimes) events.filter { it.name in shortLabels } else events
     if (labelledEvents.isEmpty()) return null
 
@@ -80,7 +89,7 @@ internal object PrayerTimelineChart {
     val bitmap = Bitmap.createBitmap(WIDTH, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
-    paint.color = 0xFF364E43.toInt()
+    paint.color = 0xFF424242.toInt()
     paint.strokeWidth = 1.5f
     canvas.drawLine(LEFT, horizon, RIGHT, horizon, paint)
 
@@ -98,11 +107,8 @@ internal object PrayerTimelineChart {
       lineTo(xAt(sunrise), horizon)
       close()
     }
-    paint.shader = LinearGradient(
-      0f, PEAK, 0f, horizon, 0x448FE5B8, 0x048FE5B8, Shader.TileMode.CLAMP
-    )
+    paint.color = 0x258FE5B8
     canvas.drawPath(fill, paint)
-    paint.shader = null
 
     val current = now.coerceIn(dayStart, dayEnd)
     paint.style = Paint.Style.STROKE
@@ -130,7 +136,7 @@ internal object PrayerTimelineChart {
     canvas.drawLine(currentX, 9f, currentX, horizon + 12f, paint)
 
     val labels = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      textSize = if (withAzanTimes) 24f else 18f
+      textSize = if (withAzanTimes) 27f else 21f
       textAlign = Paint.Align.CENTER
       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
@@ -160,7 +166,7 @@ internal object PrayerTimelineChart {
       paint.color = if (isNext) MINT else 0xFF587366.toInt()
       canvas.drawLine(x, y + 4f, x, horizon + 8f, paint)
       canvas.drawLine(x, horizon + 8f, labelX, horizon + 18f, paint)
-      paint.color = 0xFF14231C.toInt()
+      paint.color = 0xFF000000.toInt()
       canvas.drawCircle(x, y, if (isNext) 7f else 5f, paint)
       paint.color = color
       canvas.drawCircle(x, y, if (isNext) 4.5f else 3f, paint)
@@ -172,7 +178,7 @@ internal object PrayerTimelineChart {
 
     paint.color = 0x448FE5B8
     canvas.drawCircle(currentX, currentY, 11f, paint)
-    paint.color = 0xFF14231C.toInt()
+    paint.color = 0xFF000000.toInt()
     canvas.drawCircle(currentX, currentY, 6.5f, paint)
     paint.color = 0xFFF2FFF7.toInt()
     canvas.drawCircle(currentX, currentY, 4f, paint)

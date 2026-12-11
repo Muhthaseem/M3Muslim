@@ -7,6 +7,7 @@ export type Position = {
 };
 
 export const calculationMethodOptions = [
+  { id: 'ACJU', label: 'ACJU (Sri Lanka)' },
   { id: 'MuslimWorldLeague', label: 'Muslim World League' },
   { id: 'Egyptian', label: 'Egyptian' },
   { id: 'Karachi', label: 'Karachi' },
@@ -19,7 +20,6 @@ export const calculationMethodOptions = [
   { id: 'Singapore', label: 'Singapore' },
   { id: 'Tehran', label: 'Tehran' },
   { id: 'Turkey', label: 'Turkey' },
-  { id: 'ACJU', label: 'ACJU (Sri Lanka)' },
 ] as const;
 
 export type CalculationMethodId = (typeof calculationMethodOptions)[number]['id'];

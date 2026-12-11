@@ -124,9 +124,9 @@ open class PrayerTimesWidgetProvider : AppWidgetProvider() {
       val countdown = upcoming?.let { formatRemaining(it.second - now) }.orEmpty()
       val prayerName = upcoming?.let { "Next · ${it.first}" } ?: "Prayer Day Curve"
       val prayerTime = upcoming?.second?.let { formatPrayerTime(it, timeZone) }.orEmpty()
-      val timeline = if (ids.isNotEmpty()) PrayerTimelineChart.render(today, now, upcoming, timeZone) else null
-
       ids.forEach { id ->
+        val height = PrayerTimelineChart.heightForWidget(manager.getAppWidgetOptions(id), besideClock = false)
+        val timeline = PrayerTimelineChart.render(today, now, upcoming, timeZone, height)
         val views = RemoteViews(context.packageName, R.layout.prayer_times_widget_graph)
         views.setTextViewText(R.id.widget_date, date)
         views.setTextViewText(R.id.widget_hijri, hijriDate)

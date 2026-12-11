@@ -37,13 +37,13 @@
     <item name="android:gravity">center</item>
     <item name="android:includeFontPadding">false</item>
     <item name="android:singleLine">true</item>
-    <item name="android:textSize">9sp</item>
+    <item name="android:textSize">10sp</item>
     <item name="android:textStyle">bold</item>
     <item name="android:textColor">@color/prayer_widget_secondary</item>
   </style>
   <style name="PrayerCountdownTime" parent="PrayerCountdownLabel">
     <item name="android:layout_marginTop">3dp</item>
-    <item name="android:textSize">13sp</item>
+    <item name="android:textSize">14sp</item>
     <item name="android:textStyle">normal</item>
     <item name="android:ellipsize">end</item>
     <item name="android:textColor">@color/prayer_widget_text</item>

@@ -86,7 +86,7 @@ export function buildPrayerAlarmSchedule(
           triggerAt: reminderAt,
           type: 'reminder',
           title: `${prayerKey} in ${setting.reminderMinutesBefore} minutes`,
-          body: `Azan is scheduled for ${formatTimeInTimeZone(prayer.time, position.timeZoneId)}.`,
+          body: `Prayer starts at ${formatTimeInTimeZone(prayer.time, position.timeZoneId)}.`,
         });
       }
 

@@ -1,18 +1,18 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
   android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
   android:background="@drawable/prayer_widget_background" android:orientation="vertical"
-  android:paddingHorizontal="12dp" android:paddingVertical="10dp">
+  android:paddingHorizontal="10dp" android:paddingVertical="8dp">
 
   <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
     android:orientation="horizontal" android:gravity="center_vertical">
     <TextView android:id="@+id/widget_date" android:layout_width="wrap_content" android:layout_height="wrap_content"
       android:includeFontPadding="false" android:maxLines="1" android:text="Nov 15"
-      android:textSize="11sp" android:textStyle="bold" android:textColor="@color/prayer_widget_gold" />
+      android:textSize="12sp" android:textStyle="bold" android:textColor="@color/prayer_widget_gold" />
     <ImageView android:layout_width="12dp" android:layout_height="12dp" android:layout_marginHorizontal="5dp"
       android:src="@drawable/ic_prayer_widget_moon" android:importantForAccessibility="no" />
     <TextView android:id="@+id/widget_hijri" android:layout_width="0dp" android:layout_height="wrap_content"
       android:layout_weight="3" android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end"
-      android:text="5 Jum II 1448" android:textSize="11sp" android:textStyle="bold" android:textColor="@color/prayer_widget_gold" />
+      android:text="5 Jum II 1448" android:textSize="12sp" android:textStyle="bold" android:textColor="@color/prayer_widget_gold" />
     <ImageView android:layout_width="12dp" android:layout_height="12dp" android:layout_marginStart="5dp"
       android:src="@drawable/ic_prayer_widget_location" android:importantForAccessibility="no" />
     <TextView android:id="@+id/widget_location" android:layout_width="0dp" android:layout_height="wrap_content"
@@ -22,13 +22,14 @@
   </LinearLayout>
 
   <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
-    android:orientation="horizontal" android:gravity="center_vertical">
+    android:orientation="horizontal" android:gravity="center_vertical" android:baselineAligned="false">
     <ImageView android:id="@+id/widget_prayer_icon" android:layout_width="24dp" android:layout_height="24dp"
       android:layout_marginEnd="7dp" android:src="@drawable/ic_prayer_widget_sun" android:importantForAccessibility="no" />
     <Chronometer android:id="@+id/widget_countdown" android:layout_width="0dp" android:layout_weight="1"
-      android:layout_height="wrap_content" android:includeFontPadding="false" android:singleLine="true" android:ellipsize="end"
-      android:countDown="true" android:format="%s until Maghrib" android:textSize="16sp" android:textStyle="bold"
-      android:autoSizeTextType="uniform" android:autoSizeMinTextSize="12sp" android:autoSizeMaxTextSize="21sp"
+      android:layout_height="match_parent" android:gravity="start|center_vertical"
+      android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end"
+      android:countDown="true" android:format="%s until Maghrib" android:textSize="18sp" android:textStyle="bold"
+      android:autoSizeTextType="uniform" android:autoSizeMinTextSize="13sp" android:autoSizeMaxTextSize="27sp"
       android:autoSizeStepGranularity="1sp" android:textColor="@color/prayer_widget_text" />
     <TextView android:id="@+id/widget_next_prayer" android:layout_width="0dp" android:layout_weight="1"
       android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end"

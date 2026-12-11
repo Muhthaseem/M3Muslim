@@ -63,8 +63,8 @@ function IconButton({ icon, label, onPress, color, disabled, size = 23 }: {
   );
 }
 
-export default function QuranScreen({ theme, header, cardColors, onNotice }: {
-  theme: 'light' | 'dark'; header: ReactNode; cardColors: CardColors; onNotice: (message: string) => void;
+export default function QuranScreen({ theme, accentColor, bottomClearance = 0, header, cardColors, onNotice }: {
+  theme: 'light' | 'dark'; accentColor?: string; bottomClearance?: number; header: ReactNode; cardColors: CardColors; onNotice: (message: string) => void;
 }) {
   const palette = theme === 'dark' ? darkPalette : lightPalette;
   const { width, height, fontScale } = useWindowDimensions();
@@ -75,8 +75,8 @@ export default function QuranScreen({ theme, header, cardColors, onNotice }: {
   const [reader, setReader] = useState<ReaderEntry>();
   const [progress, setProgress] = useState(initial);
   const styles = useMemo(
-    () => createStyles(palette, fontLoaded ? 'M3Quran' : undefined, textSizes[progress.textSize] ?? 1, compact, wide, cardColors),
-    [palette, fontLoaded, progress.textSize, compact, wide, cardColors],
+    () => createStyles(palette, fontLoaded ? 'M3Quran' : undefined, textSizes[progress.textSize] ?? 1, compact, wide, cardColors, bottomClearance),
+    [palette, fontLoaded, progress.textSize, compact, wide, cardColors, bottomClearance],
   );
   const [ready, setReady] = useState(false);
   const [query, setQuery] = useState('');
@@ -275,13 +275,16 @@ export default function QuranScreen({ theme, header, cardColors, onNotice }: {
         accessibilityElementsHidden={!!reader || !!panel || viewExpanded}
         importantForAccessibility={reader || panel || viewExpanded ? 'no-hide-descendants' : 'auto'}>
         {chosenLetter === undefined && header}
-        <View style={styles.toolbar}>
-          {chosenLetter !== undefined && (
+        <View style={[styles.toolbar, chosenLetter === undefined && styles.quranMainToolbar]}>
+          {chosenLetter !== undefined ? (
             <IconButton icon="arrow-left" label="Back to Quran"
               onPress={() => { setChosenLetter(undefined); setPanel(undefined); }}
               color={palette.accent} />
+          ) : (
+            <MaterialCommunityIcons accessible={false} name="book-open-page-variant-outline"
+              size={22} color={accentColor ?? palette.accent} style={styles.quranTitleIcon} />
           )}
-          <Text accessibilityRole="header" style={[styles.heading, chrome.grow]}>
+          <Text accessibilityRole="header" style={[styles.heading, chosenLetter === undefined && styles.quranTabTitle, chrome.grow]}>
             {chosenLetter !== undefined ? letters[chosenLetter][1] : 'Quran'}
           </Text>
           {chosenLetter === undefined && (
@@ -344,6 +347,7 @@ export default function QuranScreen({ theme, header, cardColors, onNotice }: {
               onPress={() => setPanel('settings')} />
           </View>
           <SurahReader key={reader.surah + ':' + reader.ayah} place={reader} progress={progress}
+            bottomClearance={bottomClearance}
             onRead={recordRead} onListen={recordListen} onScrollPosition={recordReaderScroll}
             onBookmark={bookmark} onOpen={open} onNotice={onNotice} palette={palette} styles={styles} />
         </View>
@@ -451,8 +455,8 @@ function ProgressLink({ icon, label, place, onPress, styles }: {
   );
 }
 
-function SurahReader({ place, progress, onRead, onListen, onScrollPosition, onBookmark, onOpen, onNotice, palette, styles }: {
-  place: ReaderEntry; progress: Progress; onRead: (place: Place) => void; onListen: (place: Place) => void;
+function SurahReader({ place, progress, bottomClearance, onRead, onListen, onScrollPosition, onBookmark, onOpen, onNotice, palette, styles }: {
+  place: ReaderEntry; progress: Progress; bottomClearance: number; onRead: (place: Place) => void; onListen: (place: Place) => void;
   onScrollPosition: (surah: number, scroll: AyahScroll) => void;
   onBookmark: (place: Place) => void; onOpen: (place: Place) => void; palette: Palette; styles: ScreenStyles;
   onNotice: (message: string) => void;
@@ -537,7 +541,7 @@ function SurahReader({ place, progress, onRead, onListen, onScrollPosition, onBo
     viewport.measureInWindow((_x, viewportY, _width, height) => {
       arabicText.current?.measureInWindow((_textX, textY) => {
         if (request !== followRequest.current) return;
-        const target = scrollForLine(scrollOffset.current, Math.max(0, height - playerHeight - 12), textY + line.y - viewportY, line.height);
+        const target = scrollForLine(scrollOffset.current, Math.max(0, height - playerHeight - bottomClearance - 12), textY + line.y - viewportY, line.height);
         if (target !== undefined) list.current?.scrollToOffset({ offset: target, animated: false });
       });
     });
@@ -546,7 +550,7 @@ function SurahReader({ place, progress, onRead, onListen, onScrollPosition, onBo
   useEffect(() => {
     revealWordLine();
     return () => { followRequest.current += 1; };
-  }, [playing, playerHeight, track.ayah, verses, word]);
+  }, [bottomClearance, playing, playerHeight, track.ayah, verses, word]);
 
   const reveal = useCallback((ayah: number) => {
     pendingScroll.current = undefined;
@@ -576,7 +580,7 @@ function SurahReader({ place, progress, onRead, onListen, onScrollPosition, onBo
       <FlatList ref={list} data={verses} initialScrollIndex={place.ayah > 1 ? place.ayah - 1 : undefined}
         contentOffset={initialOffset.current}
         CellRendererComponent={AyahCell}
-        contentContainerStyle={[styles.list, { paddingBottom: playerHeight + 24 }]} viewabilityConfig={viewabilityConfig}
+        contentContainerStyle={[styles.list, { paddingBottom: playerHeight + 24 + bottomClearance }]} viewabilityConfig={viewabilityConfig}
         onViewableItemsChanged={onViewableItemsChanged}
         onScroll={(event) => saveScroll(Math.max(0, event.nativeEvent.contentOffset.y))}
         onScrollBeginDrag={() => { pendingScroll.current = undefined; }}
@@ -1102,14 +1106,17 @@ const chrome = StyleSheet.create({
 });
 
 function createStyles(colors: Palette, arabicFont: string | undefined, textScale: number, compact: boolean, wide: boolean,
-  { backgroundColor, borderColor }: CardColors) {
+  { backgroundColor, borderColor }: CardColors, bottomClearance: number) {
   const gutter = compact ? 12 : wide ? 24 : 16;
   const cardPadding = compact ? 12 : 16;
   return StyleSheet.create({
     screen: { flex: 1, width: '100%', maxWidth: 680, alignSelf: 'center' },
     hiddenLibrary: { opacity: 0 },
     toolbar: { minHeight: 56, paddingHorizontal: gutter, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 2 },
+    quranMainToolbar: { width: '100%', maxWidth: 600, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 10, paddingBottom: 2, minHeight: 56 },
     heading: { color: colors.text, fontSize: compact ? 20 : 23, fontWeight: '700' },
+    quranTabTitle: { fontSize: 20 },
+    quranTitleIcon: { marginEnd: 6 },
     centered: { textAlign: 'center' },
     wrapText: { flexShrink: 1 },
     tabs: { flexDirection: 'row', marginHorizontal: gutter, borderBottomWidth: 1, borderColor: colors.border },
@@ -1119,7 +1126,7 @@ function createStyles(colors: Palette, arabicFont: string | undefined, textScale
     viewMenuItem: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 6 },
     tab: { flex: 1, minWidth: 0, minHeight: 47, padding: 4, justifyContent: 'center', alignItems: 'center', borderBottomWidth: 2, borderColor: 'transparent' },
     selected: { borderColor: colors.accent },
-    list: { paddingHorizontal: gutter, paddingTop: 12, paddingBottom: 16, gap: quranListGap },
+    list: { paddingHorizontal: gutter, paddingTop: 12, paddingBottom: 16 + bottomClearance, gap: quranListGap },
     stack: { gap: 10 },
     card: { minHeight: 78, borderRadius: 16, borderWidth: 1, borderColor, backgroundColor,
       padding: cardPadding, gap: compact ? 8 : 12, flexDirection: 'row', alignItems: 'center' },
@@ -1175,7 +1182,7 @@ function createStyles(colors: Palette, arabicFont: string | undefined, textScale
     translation: { fontSize: 17 * textScale, lineHeight: 26 * textScale, color: colors.text },
     readerAccent: { color: colors.accent },
     highlight: { backgroundColor: colors.highlight, color: colors.text },
-    playerDock: { position: 'absolute', left: 0, right: 0, bottom: 12, alignItems: 'center' },
+    playerDock: { position: 'absolute', left: 0, right: 0, bottom: 12 + bottomClearance, alignItems: 'center' },
     player: { width: '76%', maxWidth: 290, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20,
       backgroundColor: colors.player, borderColor: colors.playerBorder, borderWidth: 1, elevation: 8,
       shadowColor: '#000', shadowOpacity: 0.24, shadowRadius: 10, shadowOffset: { width: 0, height: 4 } },

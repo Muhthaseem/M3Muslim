@@ -5,5 +5,5 @@
   <color name="prayer_widget_green">#42C58A</color>
   <color name="prayer_widget_secondary">#BCCBC3</color>
   <color name="prayer_widget_text">#F4F5F4</color>
-  <color name="prayer_widget_track">#31483D</color>
+  <color name="prayer_widget_track">#303030</color>
 </resources>
