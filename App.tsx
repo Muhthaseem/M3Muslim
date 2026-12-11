@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Animated,
   AppState,
   Easing,
   Image,
   Keyboard,
+  Linking,
+  Modal,
   Pressable,
   Platform,
   ScrollView,
@@ -23,10 +26,10 @@ import * as Location from 'expo-location';
 import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import * as Notifications from 'expo-notifications';
 import { FontAwesome6, MaterialCommunityIcons } from '@expo/vector-icons';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Slider from '@react-native-community/slider';
 import {
-  calculationMethodOptions,
+  calculationMethodsForLocation,
   countdown,
   dailyPrayers,
   defaultPrayerCalculationSettings,
@@ -34,6 +37,7 @@ import {
   type Position,
   type PrayerCalculationSettings,
 } from './src/prayers';
+import { acjuPrayerMinutes, acjuTimetableUrl } from './src/acju';
 import { loadPrayerCalculationSettings, savePrayerCalculationSettings } from './src/prayerCalculation';
 import { areaForAddress, clearLocation, loadSavedLocation, saveLocation, searchCityLocations, type SavedLocation } from './src/location';
 import {
@@ -53,17 +57,21 @@ import {
   canOpenAlarmOverApps,
   canUseFullScreenIntent,
   ensurePrayerAlarmChannels,
+  formatPrayerHijriDate,
   prayerAlarmNativeAvailable,
   requestAlarmOverAppsAccess,
   requestFullScreenIntentAccess,
   requestPrayerWidgetPin,
   requestPrayerCountdownWidgetPin,
+  requestPrayerLiveClockWidgetPin,
+  requestPrayerWeatherWidgetPin,
   replaceNativePrayerAlarmSchedule,
   updatePrayerWidget,
 } from './src/prayerAlarmNative';
 import { buildPrayerWidgetData } from './src/prayerWidget';
 import { loadThemePreference, saveThemePreference, type ThemeMode } from './src/theme';
 import { SplashScreen } from './src/SplashScreen';
+import QuranScreen from './src/quran/QuranScreen';
 import appConfig from './app.json';
 import {
   addCalendarDays,
@@ -73,6 +81,8 @@ import {
 } from './src/timezone';
 
 const PRAYER_NOTIFICATION_ID = 'daily-prayer-times';
+const APP_DEVELOPER = 'Muhthaseem';
+const COUNTDOWN_DIGIT_HEIGHT = 45;
 const vibrationPatternOptions: Array<{ id: AzanVibrationPatternId; label: string }> = [
   { id: 'short', label: 'Short' },
   { id: 'double', label: 'Double' },
@@ -224,16 +234,27 @@ function countryFlag(code?: string) {
 function Home() {
   const [tab, setTab] = useState<(typeof tabs)[number]>('Prayers');
   const [splashVisible, setSplashVisible] = useState(true);
+  const { top: safeTop } = useSafeAreaInsets();
+  const [notices, setNotices] = useState<string[]>([]);
+  const notice = notices[0];
+  const showNotice = useCallback((message: string) => {
+    if (!message) return;
+    setNotices((current) => current.includes(message) ? current : [...current, message]);
+  }, []);
+  const dismissNotice = useCallback(() => setNotices((current) => current.slice(1)), []);
+
+  useEffect(() => {
+    if (splashVisible || !notice) return;
+    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(notice);
+    const timer = setTimeout(dismissNotice, 4500);
+    return () => clearTimeout(timer);
+  }, [dismissNotice, notice, splashVisible]);
   const [themeMode, setThemeMode] = useState<ThemeMode>('dark');
   const [themeLoaded, setThemeLoaded] = useState(false);
-  const [themeMessage, setThemeMessage] = useState('');
   const [position, setPosition] = useState<SavedLocation>();
   const [locationLoaded, setLocationLoaded] = useState(false);
   const [locating, setLocating] = useState(false);
   const locationRefreshInFlight = useRef(false);
-  const [locationMessage, setLocationMessage] = useState('');
-  const [notificationMessage, setNotificationMessage] = useState('');
-  const [widgetMessage, setWidgetMessage] = useState('');
   const [exactAlarmAllowed, setExactAlarmAllowed] = useState(false);
   const [fullScreenAlarmAllowed, setFullScreenAlarmAllowed] = useState(true);
   const [alarmOverAppsAllowed, setAlarmOverAppsAllowed] = useState(false);
@@ -241,7 +262,6 @@ function Home() {
   const [headingAccuracy, setHeadingAccuracy] = useState<number>();
   const [physicalLocation, setPhysicalLocation] = useState<Position>();
   const [physicalLocationBusy, setPhysicalLocationBusy] = useState(false);
-  const [physicalLocationMessage, setPhysicalLocationMessage] = useState('');
   const [now, setNow] = useState(() => new Date());
   const [foreground, setForeground] = useState(AppState.currentState !== 'background');
   const [latitudeInput, setLatitudeInput] = useState('');
@@ -249,7 +269,6 @@ function Home() {
   const [citySearchQuery, setCitySearchQuery] = useState('');
   const [citySearchResults, setCitySearchResults] = useState<SavedLocation[]>([]);
   const [citySearching, setCitySearching] = useState(false);
-  const [citySearchMessage, setCitySearchMessage] = useState('');
   const locationSelectionVersion = useRef(0);
   const [calculationMethodsExpanded, setCalculationMethodsExpanded] = useState(false);
   const [settingsKeyboardVisible, setSettingsKeyboardVisible] = useState(false);
@@ -263,9 +282,6 @@ function Home() {
     defaultPrayerCalculationSettings,
   );
   const [calculationLoaded, setCalculationLoaded] = useState(false);
-  const [calculationMessage, setCalculationMessage] = useState('');
-  const [azanPreviewMessage, setAzanPreviewMessage] = useState('');
-  const [vibrationPreviewMessage, setVibrationPreviewMessage] = useState('');
   const [selectedPrayer, setSelectedPrayer] = useState<PrayerKey>('Fajr');
   const [selectedDate, setSelectedDate] = useState(() => startOfDay(new Date()));
   const [calendarMonth, setCalendarMonth] = useState(() => startOfDay(new Date()));
@@ -317,9 +333,10 @@ function Home() {
     [themeIconMotion],
   );
   const qiblaPosition = physicalLocation ?? position;
-  const calculationMethodLabel = calculationMethodOptions.find(
-    ({ id }) => id === calculationSettings.calculationMethod,
-  )?.label;
+  const availableCalculationMethods = useMemo(() => calculationMethodsForLocation(position), [position]);
+  const selectedCalculationMethod = availableCalculationMethods.find(({ id }) => id === calculationSettings.calculationMethod)
+    ?? availableCalculationMethods[0];
+  const calculationMethodLabel = selectedCalculationMethod.label;
   const qiblaLocationLabel = physicalLocation
     ? 'Current device location'
     : position
@@ -515,7 +532,7 @@ function Home() {
         }
       } catch (error) {
         console.error('Failed to remove the legacy persistent prayer-times notification.', error);
-        if (active) setNotificationMessage('The old persistent prayer notification could not be dismissed.');
+        if (active) showNotice('The old persistent prayer notification could not be dismissed.');
       }
     }
 
@@ -578,7 +595,7 @@ function Home() {
         if (!position) {
           if (prayerAlarmNativeAvailable) await replaceNativePrayerAlarmSchedule([]);
           await replaceExpoPrayerAlarms([]);
-          if (active) setNotificationMessage('Set a location to schedule prayer alerts.');
+          if (active) showNotice('Set a location to schedule prayer alerts.');
           return;
         }
 
@@ -587,11 +604,11 @@ function Home() {
           if (!active) return;
           if (!notificationPermission.granted) {
             await replaceExpoPrayerAlarms([]);
-            if (active) setNotificationMessage('Allow notifications to receive prayer reminders and prayer-time alerts.');
+            if (active) showNotice('Allow notifications to receive prayer reminders and prayer-time alerts.');
             return;
           }
           await replaceExpoPrayerAlarms(events);
-          if (active) setNotificationMessage('iPhone prayer alerts are scheduled for the next six days.');
+          if (active) showNotice('iPhone prayer alerts are scheduled for the next six days.');
           return;
         }
 
@@ -600,7 +617,7 @@ function Home() {
         if (!notificationPermission.granted) {
           if (prayerAlarmNativeAvailable) await replaceNativePrayerAlarmSchedule([]);
           await replaceExpoPrayerAlarms([]);
-          if (active) setNotificationMessage('Allow notifications to receive prayer reminders and prayer-time alerts.');
+          if (active) showNotice('Allow notifications to receive prayer reminders and prayer-time alerts.');
           return;
         }
 
@@ -608,7 +625,7 @@ function Home() {
           setExactAlarmAllowed(false);
           await replaceExpoPrayerAlarms(events);
           if (active) {
-            setNotificationMessage('Expo Go can show prayer alerts; automatic Azan playback and custom vibration require an Android development build.');
+            showNotice('Expo Go can show prayer alerts; automatic Azan playback and custom vibration require an Android development build.');
           }
           return;
         }
@@ -620,17 +637,16 @@ function Home() {
           await replaceNativePrayerAlarmSchedule([]);
           await replaceExpoPrayerAlarms(events);
           if (active) {
-            setNotificationMessage('Allow exact alarms in Settings for on-time Azan playback. Notifications may be delayed until then.');
+            showNotice('Allow exact alarms in Settings for on-time Azan playback. Notifications may be delayed until then.');
           }
           return;
         }
 
         await replaceExpoPrayerAlarms([]);
         await replaceNativePrayerAlarmSchedule(events);
-        if (active) setNotificationMessage('');
       } catch (error) {
         console.error('Failed to schedule prayer reminders and Azan alerts.', error);
-        if (active) setNotificationMessage('Prayer alerts could not be scheduled. Check notification and exact-alarm access.');
+        if (active) showNotice('Prayer alerts could not be scheduled. Check notification and exact-alarm access.');
       }
     }
 
@@ -675,7 +691,7 @@ function Home() {
         setLatitudeInput(saved.latitude.toString());
         setLongitudeInput(saved.longitude.toString());
       } catch {
-        if (active) setLocationMessage('Your saved location could not be loaded.');
+        if (active) showNotice('Your saved location could not be loaded.');
       } finally {
         if (active) setLocationLoaded(true);
       }
@@ -691,7 +707,7 @@ function Home() {
       .then(setCalculationSettings)
       .catch((error: unknown) => {
         console.error('Failed to load prayer calculation settings.', error);
-        setCalculationMessage('Prayer calculation settings could not be loaded.');
+        showNotice('Prayer calculation settings could not be loaded.');
       })
       .finally(() => setCalculationLoaded(true));
     loadThemePreference()
@@ -700,7 +716,7 @@ function Home() {
       })
       .catch((error: unknown) => {
         console.error('Failed to load the saved theme preference.', error);
-        if (active) setThemeMessage('The saved appearance could not be loaded.');
+        if (active) showNotice('The saved appearance could not be loaded.');
       })
       .finally(() => {
         if (active) setThemeLoaded(true);
@@ -713,17 +729,16 @@ function Home() {
   useEffect(() => {
     if (!themeLoaded) return;
     saveThemePreference(themeMode)
-      .then(() => setThemeMessage(''))
       .catch((error: unknown) => {
         console.error('Failed to save the theme preference.', error);
-        setThemeMessage('The appearance could not be saved on this device.');
+        showNotice('The appearance could not be saved on this device.');
       });
   }, [themeLoaded, themeMode]);
 
   useEffect(() => {
     if (!azanLoaded) return;
     saveAzanSettings(azanSettings).catch(() => {
-      setLocationMessage('Azan settings could not be saved.');
+      showNotice('Azan settings could not be saved.');
     });
   }, [azanLoaded, azanSettings]);
 
@@ -731,7 +746,7 @@ function Home() {
     if (!calculationLoaded) return;
     savePrayerCalculationSettings(calculationSettings).catch((error: unknown) => {
       console.error('Failed to save prayer calculation settings.', error);
-      setCalculationMessage('Prayer calculation settings could not be saved.');
+      showNotice('Prayer calculation settings could not be saved.');
     });
   }, [calculationLoaded, calculationSettings]);
 
@@ -744,7 +759,7 @@ function Home() {
       shouldPlayInBackground: false,
     }).catch((error: unknown) => {
       console.error('Failed to initialize Azan preview audio mode.', error);
-      if (active) setAzanPreviewMessage('Azan previews could not be initialized on this device.');
+      if (active) showNotice('Azan previews could not be initialized on this device.');
     });
 
     return () => {
@@ -809,7 +824,7 @@ function Home() {
         else result.remove();
       }).catch((error: unknown) => {
         console.error('Failed to watch the physical location for Qibla.', error);
-        if (active) setPhysicalLocationMessage('Live location updates are unavailable; using the last device location.');
+        if (active) showNotice('Live location updates are unavailable; using the last device location.');
       });
     }
     return () => {
@@ -825,7 +840,6 @@ function Home() {
     const version = ++locationSelectionVersion.current;
     const saved = position;
     setLocating(true);
-    if (interactive) setLocationMessage('');
     try {
       const existing = await Location.getForegroundPermissionsAsync();
       const shouldRequest = interactive || (!saved && existing.status === 'undetermined');
@@ -834,7 +848,7 @@ function Home() {
         : existing;
       const keepManualPlace = !interactive && saved?.source === 'manual';
       if (!permission.granted && (!keepManualPlace || Platform.OS === 'android')) {
-        if (interactive) setLocationMessage('Allow location in system settings to use your device location.');
+        if (interactive) showNotice('Allow location in system settings to use your device location.');
         return;
       }
       let updated: SavedLocation;
@@ -842,7 +856,7 @@ function Home() {
         updated = saved;
       } else {
         if (!(await Location.hasServicesEnabledAsync())) {
-          if (interactive) setLocationMessage('Turn on location services and try again.');
+          if (interactive) showNotice('Turn on location services and try again.');
           return;
         }
         const { coords } = await withLocationTimeout(
@@ -864,10 +878,10 @@ function Home() {
       } catch {
         if (version !== locationSelectionVersion.current) return;
         if (saved) {
-          if (interactive) setLocationMessage('Location details could not be refreshed. Using your saved location.');
+          if (interactive) showNotice('Location details could not be refreshed. Using your saved location.');
           return;
         }
-        if (interactive) setLocationMessage('Coordinates found, but the place name could not be resolved.');
+        if (interactive) showNotice('Coordinates found, but the place name could not be resolved.');
       }
       if (version !== locationSelectionVersion.current) return;
       await saveLocation(updated);
@@ -878,7 +892,7 @@ function Home() {
       setNow(new Date());
     } catch {
       if (interactive && version === locationSelectionVersion.current) {
-        setLocationMessage(saved
+        showNotice(saved
           ? 'Location could not be refreshed. Using your saved location.'
           : 'Location could not be updated. Check access and try again.');
       }
@@ -891,23 +905,22 @@ function Home() {
   async function useCurrentQiblaLocation() {
     setPhysicalLocationBusy(true);
     setPhysicalLocation(undefined);
-    setPhysicalLocationMessage('');
     try {
       const permission = await Location.requestForegroundPermissionsAsync();
       if (!permission.granted) {
-        setPhysicalLocationMessage('Allow location access to use your current position for Qibla.');
+        showNotice('Allow location access to use your current position for Qibla.');
         return;
       }
       if (!(await Location.hasServicesEnabledAsync())) {
-        setPhysicalLocationMessage('Turn on location services to find Qibla from your current position.');
+        showNotice('Turn on location services to find Qibla from your current position.');
         return;
       }
       const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
       setPhysicalLocation({ latitude: coords.latitude, longitude: coords.longitude });
-      setPhysicalLocationMessage('Qibla is using your current device location.');
+      showNotice('Qibla is using your current device location.');
     } catch (error) {
       console.error('Failed to get the current Qibla location.', error);
-      setPhysicalLocationMessage('Current location could not be found. The saved prayer location remains available.');
+      showNotice('Current location could not be found. The saved prayer location remains available.');
     } finally {
       setPhysicalLocationBusy(false);
     }
@@ -918,7 +931,7 @@ function Home() {
     const longitude = Number(longitudeInput);
     if (!latitudeInput.trim() || !longitudeInput.trim() || !Number.isFinite(latitude) || !Number.isFinite(longitude)
       || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
-      setLocationMessage('Enter a latitude from -90 to 90 and longitude from -180 to 180.');
+      showNotice('Enter a latitude from -90 to 90 and longitude from -180 to 180.');
       return;
     }
     locationSelectionVersion.current++;
@@ -932,14 +945,14 @@ function Home() {
     try {
       updated = await addPlaceDetails(updated);
     } catch {
-      setLocationMessage('Coordinates saved, but the place name could not be resolved.');
+      showNotice('Coordinates saved, but the place name could not be resolved.');
     }
     setPosition(updated);
     try {
       await saveLocation(updated);
-      if (updated.placeName) setLocationMessage('Manual location saved.');
+      if (updated.placeName) showNotice('Manual location saved.');
     } catch {
-      setLocationMessage('Manual location could not be saved on this device.');
+      showNotice('Manual location could not be saved on this device.');
     }
   }
 
@@ -954,17 +967,17 @@ function Home() {
         const results = await searchCityLocations(query);
         if (!active) return;
         if (results === null) {
-          setCitySearchMessage('Allow location access in Android settings to search for a city, or enter coordinates below.');
+          showNotice('Allow location access in Android settings to search for a city, or enter coordinates below.');
           return;
         }
         setCitySearchResults(results);
         if (results.length === 0) {
-          setCitySearchMessage('No matching places found. Try adding the country or region.');
+          showNotice('No matching places found. Try adding the country or region.');
         }
       } catch (error) {
         if (!active) return;
         console.error('Failed to search for a city location.', error);
-        setCitySearchMessage('City lookup is unavailable. Check your connection or enter coordinates below.');
+        showNotice('City lookup is unavailable. Check your connection or enter coordinates below.');
       } finally {
         if (active) setCitySearching(false);
       }
@@ -1027,10 +1040,10 @@ function Home() {
       if (version !== locationSelectionVersion.current) return;
       setPosition((current) => current === location ? named : current);
       await saveLocation(named);
-      setCitySearchMessage('City location saved.');
+      showNotice('City location saved.');
     } catch (error) {
       console.error('Failed to save the selected city location.', error);
-      setCitySearchMessage('City location could not be saved on this device.');
+      showNotice('City location could not be saved on this device.');
     }
   }
 
@@ -1040,7 +1053,7 @@ function Home() {
     setPosition(undefined);
     setLatitudeInput('');
     setLongitudeInput('');
-    setLocationMessage('Saved location cleared.');
+    showNotice('Saved location cleared.');
   }
 
   function updateAzanSetting(
@@ -1061,12 +1074,11 @@ function Home() {
   }
 
   function previewVibrationPattern(patternId: AzanVibrationPatternId) {
-    setVibrationPreviewMessage('');
     try {
       Vibration.vibrate(getVibrationPattern(patternId));
     } catch (error) {
       console.error('Failed to preview the selected vibration pattern.', error);
-      setVibrationPreviewMessage('The vibration preview could not be played on this device.');
+      showNotice('The vibration preview could not be played on this device.');
     }
   }
 
@@ -1089,12 +1101,12 @@ function Home() {
     try {
       const permission = await Notifications.requestExactAlarmPermissionsAsync();
       setExactAlarmAllowed(permission.granted);
-      setNotificationMessage(permission.granted
+      showNotice(permission.granted
         ? ''
         : 'Exact alarm access is needed for on-time Azan playback.');
     } catch (error) {
       console.error('Failed to request exact-alarm access.', error);
-      setNotificationMessage('Exact alarm access could not be opened. Check Android app settings.');
+      showNotice('Exact alarm access could not be opened. Check Android app settings.');
     }
   }
 
@@ -1103,7 +1115,7 @@ function Home() {
       requestFullScreenIntentAccess();
     } catch (error) {
       console.error('Failed to open full-screen alarm access settings.', error);
-      setNotificationMessage('Full-screen alarm settings could not be opened. Check Android app settings.');
+      showNotice('Full-screen alarm settings could not be opened. Check Android app settings.');
     }
   }
 
@@ -1112,7 +1124,7 @@ function Home() {
       requestAlarmOverAppsAccess();
     } catch (error) {
       console.error('Failed to open alarm display settings.', error);
-      setNotificationMessage('Open Android Settings and look for Display over other apps.');
+      showNotice('Open Android Settings and look for Display over other apps.');
     }
   }
 
@@ -1120,7 +1132,6 @@ function Home() {
     if (!activeAzanPreview.current) return;
     activeAzanPreview.current = null;
     azanPlayer.pause();
-    setAzanPreviewMessage('');
   }
 
   function playAzanPreview(prayer: PrayerKey, presetId: AzanPresetId, volume: number) {
@@ -1130,11 +1141,10 @@ function Home() {
       azanPlayer.volume = volume / 100;
       activeAzanPreview.current = { prayer, presetId };
       azanPlayer.play();
-      setAzanPreviewMessage('');
     } catch (error) {
       console.error('Failed to play the selected Azan preview.', error);
       activeAzanPreview.current = null;
-      setAzanPreviewMessage('The Azan preview could not be played on this device.');
+      showNotice('The Azan preview could not be played on this device.');
     }
   }
 
@@ -1145,7 +1155,7 @@ function Home() {
         azanPlayer.volume = volume / 100;
       } catch (error) {
         console.error('Failed to adjust the Azan preview volume.', error);
-        setAzanPreviewMessage('The Azan preview volume could not be adjusted.');
+        showNotice('The Azan preview volume could not be adjusted.');
       }
       return;
     }
@@ -1176,6 +1186,9 @@ function Home() {
     ? dateInTimeZone(now, position.timeZoneId)
     : startOfDay(now);
   const locationTodayKey = `${locationToday.getFullYear()}-${locationToday.getMonth()}-${locationToday.getDate()}`;
+  // The date label changes at midnight in the prayer location, independently of the schedule picker.
+  const todayHijri = useMemo(() => formatPrayerHijriDate(now, position?.timeZoneId),
+    [locationTodayKey, position?.timeZoneId]);
   useEffect(() => {
     if (!position?.timeZoneId) return;
     if (previousLocationTodayKey.current && previousLocationTodayKey.current !== locationTodayKey) {
@@ -1343,50 +1356,31 @@ function Home() {
     </>
   ) : null;
 
-  const requestHomeWidget = (type: 'curve' | 'countdown') => {
+  const requestHomeWidget = (type: 'curve' | 'countdown' | 'clock' | 'weather') => {
     if (!prayerAlarmNativeAvailable) {
-      setWidgetMessage('Install the Android development build to add a home-screen widget.');
+      showNotice('Install the Android development build to add a home-screen widget.');
       return;
     }
     try {
-      const requested = type === 'curve'
-        ? requestPrayerWidgetPin(false)
-        : requestPrayerCountdownWidgetPin(false);
-      const title = type === 'curve' ? 'Prayer Day Curve' : 'Prayer Countdown';
-      setWidgetMessage(requested
+      const widgets = {
+        curve: { title: 'Prayer Day Curve', pin: () => requestPrayerWidgetPin(false) },
+        countdown: { title: 'Prayer Countdown', pin: () => requestPrayerCountdownWidgetPin(false) },
+        clock: { title: 'Prayer Clock & Curve', pin: requestPrayerLiveClockWidgetPin },
+        weather: { title: 'Prayer Clock & Weather', pin: requestPrayerWeatherWidgetPin },
+      };
+      const { title, pin } = widgets[type];
+      const requested = pin();
+      showNotice(requested
         ? `Confirm adding ${title} to your home screen.`
         : `If the prompt did not appear, add ${title} from your launcher’s Widgets list.`);
     } catch (error) {
       console.error(`Failed to request the ${type} widget pin prompt.`, error);
-      setWidgetMessage('The widget could not be added. Try it from your launcher’s Widgets list.');
+      showNotice('The widget could not be added. Try it from your launcher’s Widgets list.');
     }
   };
 
-  return (
-    <View style={styles.appRoot}>
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, pageGradients.dark]} />
-      <Animated.View
-        pointerEvents="none"
-        style={[StyleSheet.absoluteFill, pageGradients.light, { opacity: themeBackgroundProgress }]}
-      />
-      <SafeAreaView
-        style={styles.page}
-        onTouchStart={stopAzanPreview}
-      >
-        <StatusBar barStyle={splashVisible || themeMode === 'dark' ? 'light-content' : 'dark-content'} />
-      <Animated.ScrollView
-        ref={screenScroll}
-        style={[styles.screenMotion, {
-          opacity: screenContentOpacity,
-          transform: [{ translateY: screenOffset }],
-        }]}
-        contentContainerStyle={styles.content}
-        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios' && tab === 'Settings'}
-        onLayout={revealCitySearch}
-        onScroll={(event) => { screenScrollY.current = event.nativeEvent.contentOffset.y; }}
-        scrollEventThrottle={16}
-        keyboardShouldPersistTaps="handled"
-      >
+  const brandHeader = (
+    <>
         <View style={styles.brandRow}>
           <View style={styles.brandIdentity}>
             <Image
@@ -1422,22 +1416,49 @@ function Home() {
             </Animated.View>
           </Pressable>
         </View>
-        {!!themeMessage && (
-          <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>{themeMessage}</Text>
-        )}
+    </>
+  );
+
+  return (
+    <View style={styles.appRoot}>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, pageGradients.dark]} />
+      <Animated.View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, pageGradients.light, { opacity: themeBackgroundProgress }]}
+      />
+      <SafeAreaView
+        style={styles.page}
+        onTouchStart={stopAzanPreview}
+      >
+        <StatusBar barStyle={splashVisible || themeMode === 'dark' ? 'light-content' : 'dark-content'} />
+      {tab === 'Quran' ? <QuranScreen theme={themeMode} cardColors={styles.card} onNotice={showNotice}
+        header={<View style={styles.quranBrandHeader}>{brandHeader}</View>} /> : (
+      <Animated.ScrollView
+        ref={screenScroll}
+        style={[styles.screenMotion, {
+          opacity: screenContentOpacity,
+          transform: [{ translateY: screenOffset }],
+        }]}
+        contentContainerStyle={styles.content}
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios' && tab === 'Settings'}
+        onLayout={revealCitySearch}
+        onScroll={(event) => { screenScrollY.current = event.nativeEvent.contentOffset.y; }}
+        scrollEventThrottle={16}
+        keyboardShouldPersistTaps="handled"
+      >
+        {brandHeader}
         <View style={styles.pageTitleRow}>
           {tab === 'Prayers'
             ? <FontAwesome6 name="person-praying" size={28} color={colors.accent} />
             : <MaterialCommunityIcons
-                name={tab === 'Quran'
-                  ? 'book-open-page-variant-outline'
-                  : tab === 'Directions'
-                    ? 'compass-outline'
-                    : 'cog-outline'}
+                name={tab === 'Directions' ? 'compass-outline' : 'cog-outline'}
                 size={28}
                 color={colors.accent}
               />}
           <Text accessibilityRole="header" style={styles.title}>{tab}</Text>
+          {tab === 'Prayers' && (
+            <Text style={styles.prayersHijriDate}>{todayHijri}</Text>
+          )}
         </View>
         {tab === 'Prayers' && (
           <View style={styles.locationCard}>
@@ -1466,7 +1487,6 @@ function Home() {
                 ) : null}
               </View>
             </Pressable>
-            {!!locationMessage && <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>{locationMessage}</Text>}
           </View>
         )}
         {tab === 'Settings' && (
@@ -1476,8 +1496,8 @@ function Home() {
                 <MaterialCommunityIcons name="tune-variant" size={25} color="#fff" />
               </View>
               <View style={styles.settingsIntroCopy}>
-                <Text style={styles.settingsIntroTitle}>Make it yours</Text>
-                <Text style={styles.settingsIntroText}>Manage your location and Azan preferences.</Text>
+                <Text style={styles.settingsIntroTitle}>Prayer preferences</Text>
+                <Text style={styles.settingsIntroText}>Manage your location, Azan alerts, prayer calculations, and home-screen widgets.</Text>
               </View>
             </View>
             <View style={styles.card}>
@@ -1522,7 +1542,6 @@ function Home() {
                   onChangeText={(query) => {
                     setCitySearchQuery(query);
                     setCitySearchResults([]);
-                    setCitySearchMessage('');
                     setCitySearching(false);
                   }}
                   onFocus={() => {
@@ -1539,9 +1558,6 @@ function Home() {
                 />
                 {citySearching && (
                   <Text accessibilityLiveRegion="polite" style={styles.sectionDescription}>Searching…</Text>
-                )}
-                {!!citySearchMessage && (
-                  <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>{citySearchMessage}</Text>
                 )}
                 {citySearchResults.length > 0 && (
                   <View style={styles.dropdown}>
@@ -1603,9 +1619,6 @@ function Home() {
                   <Text style={styles.dangerLink}>Clear saved location</Text>
                 </Pressable>
               )}
-              {!!locationMessage && (
-                <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>{locationMessage}</Text>
-              )}
             </View>
             <View style={styles.card}>
               <View style={styles.sectionHeading}>
@@ -1617,12 +1630,6 @@ function Home() {
                   <Text style={styles.sectionDescription}>Choose an Azan type and volume for each prayer.</Text>
                 </View>
               </View>
-              {!!notificationMessage && (
-                <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>{notificationMessage}</Text>
-              )}
-              {!!azanPreviewMessage && (
-                <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>{azanPreviewMessage}</Text>
-              )}
               <View style={styles.alertAccessCard}>
                 <MaterialCommunityIcons
                   name={prayerAlarmNativeAvailable && exactAlarmAllowed && fullScreenAlarmAllowed
@@ -1694,7 +1701,7 @@ function Home() {
                   <View style={styles.sectionTitleBlock}>
                     <Text style={styles.fieldSectionTitle}>Home-screen widgets</Text>
                     <Text style={styles.sectionDescription}>
-                      Add a live sun-curve view or a countdown with day progress and all five prayer times.
+                      Add a prayer curve, countdown, or clock with local weather.
                     </Text>
                   </View>
                 </View>
@@ -1714,9 +1721,23 @@ function Home() {
                   <Text style={styles.widgetAddButtonText}>Add prayer countdown</Text>
                   <MaterialCommunityIcons name="arrow-top-right" size={17} color="#fff" />
                 </Pressable>
-                {!!widgetMessage && (
-                  <Text accessibilityLiveRegion="polite" style={styles.sectionDescription}>{widgetMessage}</Text>
-                )}
+                <Pressable accessibilityRole="button" onPress={() => requestHomeWidget('clock')} style={styles.widgetAddButton}>
+                  <Text style={styles.widgetAddButtonText}>Add prayer clock &amp; curve</Text>
+                  <MaterialCommunityIcons name="arrow-top-right" size={17} color="#fff" />
+                </Pressable>
+                <Pressable accessibilityRole="button" onPress={() => requestHomeWidget('weather')} style={styles.widgetAddButton}>
+                  <Text style={styles.widgetAddButtonText}>Add prayer clock &amp; weather</Text>
+                  <MaterialCommunityIcons name="arrow-top-right" size={17} color="#fff" />
+                </Pressable>
+                <Text style={styles.sectionDescription}>
+                  The weather widget uses approximate coordinates from your saved prayer location.
+                </Text>
+                <Pressable accessibilityRole="link" onPress={() => {
+                  void Linking.openURL('https://open-meteo.com/en/licence')
+                    .catch(() => showNotice('The weather data credits could not be opened.'));
+                }}>
+                  <Text style={styles.locationTimeZone}>Weather data by Open-Meteo · CC BY 4.0</Text>
+                </Pressable>
               </View>
               <View style={styles.prayerSelector}>
                 {prayerOptions.map((prayer) => {
@@ -1899,11 +1920,6 @@ function Home() {
                       })}
                     </View>
                   )}
-                  {!!vibrationPreviewMessage && (
-                    <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>
-                      {vibrationPreviewMessage}
-                    </Text>
-                  )}
                 </View>
               </View>
             </View>
@@ -1940,8 +1956,8 @@ function Home() {
               </Pressable>
               {calculationMethodsExpanded && (
                 <View style={styles.dropdown}>
-                  {calculationMethodOptions.map((method, index) => {
-                    const checked = calculationSettings.calculationMethod === method.id;
+                  {availableCalculationMethods.map((method, index) => {
+                    const checked = selectedCalculationMethod.id === method.id;
                     return (
                       <Pressable
                         accessibilityRole="radio"
@@ -1959,6 +1975,13 @@ function Home() {
                     );
                   })}
                 </View>
+              )}
+              {selectedCalculationMethod.id === 'ACJU' && (
+                <Pressable accessibilityRole="link" onPress={() => {
+                  void Linking.openURL(acjuTimetableUrl).catch(() => showNotice('The ACJU timetable could not be opened.'));
+                }}>
+                  <Text style={styles.locationTimeZone}>View the official ACJU district timetables ↗</Text>
+                </Pressable>
               )}
               <Text style={styles.fieldSectionTitle}>Asr method</Text>
               <View style={styles.vibrationPatternList}>
@@ -1998,9 +2021,6 @@ function Home() {
               <Text style={styles.sectionDescription}>
                 High-latitude handling is selected automatically for your coordinates. Mosque congregation times may differ from prayer starts.
               </Text>
-              {!!calculationMessage && (
-                <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>{calculationMessage}</Text>
-              )}
             </View>
             <View style={styles.card}>
               <View style={styles.sectionHeading}>
@@ -2009,7 +2029,6 @@ function Home() {
                 </View>
                 <View style={styles.sectionTitleBlock}>
                   <Text style={styles.label}>App details</Text>
-                  <Text style={styles.sectionDescription}>About M3 Muslim and developer credits.</Text>
                 </View>
               </View>
               <View style={styles.aboutAppHeader}>
@@ -2020,25 +2039,33 @@ function Home() {
                 />
                 <View style={styles.aboutAppCopy}>
                   <Text style={styles.label}>{appConfig.expo.name}</Text>
-                  <Text style={styles.sectionDescription}>
-                    Version {appConfig.expo.version} · Offline prayer times, Azan alerts & Qibla
-                  </Text>
+                  <Text style={styles.sectionDescription}>Version {appConfig.expo.version}</Text>
                 </View>
               </View>
               <View style={styles.aboutDetailList}>
                 <View style={styles.aboutDetailRow}>
                   <Text style={styles.aboutDetailLabel}>Developer</Text>
-                  <Text style={styles.aboutDetailHighlight}>Muhthaseem</Text>
+                  <Text style={styles.aboutDetailHighlight}>{APP_DEVELOPER}</Text>
                 </View>
                 <View style={styles.sectionDivider} />
                 <View style={styles.aboutDetailRow}>
-                  <Text style={styles.aboutDetailLabel}>Package</Text>
+                  <Text style={styles.aboutDetailLabel}>Android package</Text>
                   <Text style={styles.aboutDetailValue}>{appConfig.expo.android.package}</Text>
                 </View>
                 <View style={styles.sectionDivider} />
                 <View style={styles.aboutDetailRow}>
                   <Text style={styles.aboutDetailLabel}>Privacy</Text>
-                  <Text style={styles.aboutDetailValue}>On-device & offline · No account</Text>
+                  <Text style={styles.aboutDetailValue}>No account required. Preferences and Quran progress are stored on this device.</Text>
+                </View>
+                <View style={styles.sectionDivider} />
+                <View style={styles.aboutDetailRow}>
+                  <Text style={styles.aboutDetailLabel}>Offline use</Text>
+                  <Text style={styles.aboutDetailValue}>Prayer times, Qibla, Quran text, and downloaded recitations.</Text>
+                </View>
+                <View style={styles.sectionDivider} />
+                <View style={styles.aboutDetailRow}>
+                  <Text style={styles.aboutDetailLabel}>Internet use</Text>
+                  <Text style={styles.aboutDetailValue}>City lookup, widget weather, and streaming or downloading recitations.</Text>
                 </View>
               </View>
             </View>
@@ -2053,18 +2080,19 @@ function Home() {
                     <View style={styles.countdownIconTile}>
                       <MaterialCommunityIcons
                         name={prayerIcons[upcomingPrayer.name as PrayerKey]}
-                        size={24}
+                        size={20}
                         color={colors.accent}
                       />
                     </View>
                     <View style={styles.countdownPrayerDetails}>
                       <Text style={styles.countdownEyebrow}>NEXT PRAYER</Text>
-                      <Text style={styles.countdownPrayerName}>{upcomingPrayer.name}</Text>
-                      <Text style={styles.countdownPrayerTime}>
-                        {formatTimeInTimeZone(upcomingPrayer.time, position?.timeZoneId)}
-                      </Text>
+                      <View style={styles.countdownPrayerSummary}>
+                        <Text style={styles.countdownPrayerName}>{upcomingPrayer.name}</Text>
+                        <Text style={styles.countdownPrayerTime}>
+                          {formatTimeInTimeZone(upcomingPrayer.time, position?.timeZoneId)}
+                        </Text>
+                      </View>
                     </View>
-                    <MaterialCommunityIcons name="clock-fast" size={22} color={colors.iconMuted} />
                   </View>
                   <View style={styles.countdownTimerRow}>
                     <DroppingCountdown
@@ -2085,14 +2113,6 @@ function Home() {
                       ]}
                     />
                   </View>
-                  <View style={styles.countdownFooter}>
-                    <Text style={styles.countdownFooterText}>
-                      Since {previousPrayer?.name ?? 'today'}
-                    </Text>
-                    <Text style={styles.countdownFooterText}>
-                      Next at {formatTimeInTimeZone(upcomingPrayer.time, position?.timeZoneId)}
-                    </Text>
-                  </View>
                 </>
               ) : (
                 <View style={styles.countdownEmpty}>
@@ -2108,7 +2128,7 @@ function Home() {
                 </View>
               )}
             </View>
-            <View style={styles.card}>
+            <View style={[styles.card, styles.prayerScheduleCard]}>
               <View style={styles.scheduleHeader}>
                 <View style={styles.scheduleDateCopy}>
                   <Text style={styles.label}>Prayer schedule</Text>
@@ -2132,13 +2152,16 @@ function Home() {
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={calendarVisible ? 'Close calendar' : 'Choose schedule date'}
+                    accessibilityLabel="Choose schedule date"
                     accessibilityState={{ expanded: calendarVisible }}
-                    onPress={() => setCalendarVisible((visible) => !visible)}
+                    onPress={() => {
+                      setCalendarMonth(selectedDate);
+                      setCalendarVisible(true);
+                    }}
                     style={styles.scheduleDateButton}
                   >
                     <MaterialCommunityIcons
-                      name={calendarVisible ? 'calendar-remove-outline' : 'calendar-month-outline'}
+                      name="calendar-month-outline"
                       size={18}
                       color={colors.accent}
                     />
@@ -2153,60 +2176,7 @@ function Home() {
                   </Pressable>
                 </View>
               </View>
-              {calendarVisible && (
-                <View style={styles.calendar}>
-                  <View style={styles.calendarHeader}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Previous month"
-                      onPress={() => setCalendarMonth(new Date(calendarYear, calendarMonthIndex - 1, 1))}
-                      style={styles.monthButton}
-                    >
-                      <MaterialCommunityIcons name="chevron-left" size={24} color={colors.accent} />
-                    </Pressable>
-                    <Text style={styles.label}>
-                      {calendarMonth.toLocaleDateString([], { month: 'long', year: 'numeric' })}
-                    </Text>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Next month"
-                      onPress={() => setCalendarMonth(new Date(calendarYear, calendarMonthIndex + 1, 1))}
-                      style={styles.monthButton}
-                    >
-                      <MaterialCommunityIcons name="chevron-right" size={24} color={colors.accent} />
-                    </Pressable>
-                  </View>
-                  <View style={styles.calendarGrid}>
-                    {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((weekday) => (
-                      <Text key={weekday} style={styles.weekday}>{weekday}</Text>
-                    ))}
-                    {calendarCells.map((dayNumber, index) => {
-                      const date = dayNumber === undefined
-                        ? undefined
-                        : new Date(calendarYear, calendarMonthIndex, dayNumber);
-                      const selected = date !== undefined && sameDay(date, selectedDate);
-                      return date ? (
-                        <Pressable
-                          key={date.toISOString()}
-                          accessibilityRole="button"
-                          accessibilityLabel={date.toLocaleDateString([], { dateStyle: 'full' })}
-                          accessibilityState={{ selected }}
-                          onPress={() => selectCalendarDate(date)}
-                          style={[styles.calendarDay, selected && styles.calendarDaySelected]}
-                        >
-                          <Text style={[styles.calendarDayText, selected && styles.calendarDayTextSelected]}>
-                            {dayNumber}
-                          </Text>
-                        </Pressable>
-                      ) : (
-                        <View key={`empty-${index}`} style={styles.calendarDay} />
-                      );
-                    })}
-                  </View>
-                </View>
-              )}
               <View style={styles.sectionDivider} />
-              <Text style={styles.sectionDescription}>Prayer times and Azan status</Text>
               {selectedPrayers.map(({ name, time, hasAzan }) => {
                 const prayerKey = hasAzan ? name as PrayerKey : undefined;
                 const prayerIcon = prayerIcons[name as keyof typeof prayerIcons] ?? 'clock-outline';
@@ -2220,37 +2190,30 @@ function Home() {
                       <View style={styles.prayerIcon}>
                         <MaterialCommunityIcons
                           name={prayerIcon}
-                          size={20}
+                          size={17}
                           color={colors.accent}
                         />
                       </View>
-                      <View style={styles.prayerCopy}>
-                        <Text style={styles.label}>{name}</Text>
-                        <Text style={styles.muted}>
-                          {!hasAzan
-                            ? 'Reference time · no Azan'
-                            : azanEnabled ? 'Azan on' : 'Azan off'}
-                        </Text>
-                      </View>
+                      <Text style={[styles.label, styles.prayerLabel]}>{name}</Text>
                     </View>
                     <View style={styles.prayerActions}>
                       <Text style={styles.prayerTime}>{formatTimeInTimeZone(time, position?.timeZoneId)}</Text>
-                      {prayerKey && (
+                      {prayerKey ? (
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={`${azanEnabled ? 'Turn off' : 'Turn on'} Azan for ${name}`}
                           accessibilityState={{ selected: azanEnabled }}
                           onPress={() => updateAzanSetting(prayerKey, { enabled: !azanEnabled })}
                           style={[styles.azanToggle, !azanEnabled && styles.azanToggleOff]}
-                          hitSlop={8}
+                          hitSlop={4}
                         >
                           <MaterialCommunityIcons
                             name={azanEnabled ? 'volume-high' : 'volume-off'}
-                            size={20}
+                            size={17}
                             color={azanEnabled ? colors.accent : colors.muted}
                           />
                         </Pressable>
-                      )}
+                      ) : <View style={styles.prayerToggleSpace} />}
                     </View>
                   </View>
                 );
@@ -2261,28 +2224,14 @@ function Home() {
               )}
             </View>
             {position && (
-              <Text style={styles.muted}>
-                {calculationMethodLabel}
+              <Text style={styles.scheduleDetails}>
+                {selectedCalculationMethod.id === 'ACJU' && !acjuPrayerMinutes(position, selectedDate)
+                  ? 'Muslim World League (ACJU date unavailable)' : calculationMethodLabel}
                 {' · '}{calculationSettings.asrMethod === 'hanafi' ? 'Hanafi' : 'Standard'} Asr
                 {' · '}{position.timeZoneId}
               </Text>
             )}
           </>
-        )}
-        {tab === 'Quran' && (
-          <View style={styles.quranHero}>
-            <View style={styles.quranIconTile}>
-              <MaterialCommunityIcons name="book-open-page-variant-outline" size={38} color="#fff" />
-            </View>
-            <Text style={styles.heroTitle}>A peaceful place to read</Text>
-            <Text style={styles.heroDescription}>
-              The Quran reader and verified translations are being prepared for offline reading.
-            </Text>
-            <View style={styles.comingSoon}>
-              <MaterialCommunityIcons name="download-outline" size={17} color={colors.accent} />
-              <Text style={styles.comingSoonText}>Offline reader coming soon</Text>
-            </View>
-          </View>
         )}
         {tab === 'Directions' && (
           <>
@@ -2413,7 +2362,7 @@ function Home() {
                     accessibilityRole="button"
                     onPress={() => {
                       setPhysicalLocation(undefined);
-                      setPhysicalLocationMessage('Using the saved prayer location for Qibla.');
+                      showNotice('Using the saved prayer location for Qibla.');
                     }}
                     style={styles.directionLocationAction}
                   >
@@ -2421,15 +2370,11 @@ function Home() {
                   </Pressable>
                 )}
               </View>
-              {!!physicalLocationMessage && (
-                <Text accessibilityLiveRegion="polite" style={styles.locationMessage}>
-                  {physicalLocationMessage}
-                </Text>
-              )}
             </View>
           </>
         )}
       </Animated.ScrollView>
+      )}
       <Animated.View
         accessibilityRole="tablist"
         style={[styles.navigation, { opacity: themeTransition },
@@ -2480,10 +2425,95 @@ function Home() {
         })}
       </Animated.View>
       </SafeAreaView>
+      {calendarVisible && tab === 'Prayers' && (
+        <Modal transparent animationType="fade" onRequestClose={() => setCalendarVisible(false)}>
+          <View style={styles.calendarOverlay}>
+            <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={() => setCalendarVisible(false)} />
+            <View style={[styles.card, styles.calendarCard]} accessibilityViewIsModal>
+              <View style={styles.calendarHeader}>
+                <Text accessibilityRole="header" style={styles.label}>Choose date</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Close calendar"
+                  style={styles.calendarClose} onPress={() => setCalendarVisible(false)}>
+                  <MaterialCommunityIcons name="close" size={20} color={colors.accent} />
+                </Pressable>
+              </View>
+              <ScrollView style={styles.calendarBody} showsVerticalScrollIndicator={false}>
+                <View style={styles.calendarHeader}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Previous month"
+                    onPress={() => setCalendarMonth(new Date(calendarYear, calendarMonthIndex - 1, 1))}
+                    style={styles.monthButton}
+                  >
+                    <MaterialCommunityIcons name="chevron-left" size={24} color={colors.accent} />
+                  </Pressable>
+                  <Text style={[styles.label, styles.calendarMonthLabel]}>
+                    {calendarMonth.toLocaleDateString([], { month: 'long', year: 'numeric' })}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Next month"
+                    onPress={() => setCalendarMonth(new Date(calendarYear, calendarMonthIndex + 1, 1))}
+                    style={styles.monthButton}
+                  >
+                    <MaterialCommunityIcons name="chevron-right" size={24} color={colors.accent} />
+                  </Pressable>
+                </View>
+                <View style={styles.calendarGrid}>
+                  {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((weekday) => (
+                    <Text key={weekday} style={styles.weekday}>{weekday}</Text>
+                  ))}
+                  {calendarCells.map((dayNumber, index) => {
+                    const date = dayNumber === undefined
+                      ? undefined
+                      : new Date(calendarYear, calendarMonthIndex, dayNumber);
+                    const selected = date !== undefined && sameDay(date, selectedDate);
+                    const isToday = date !== undefined && sameDay(date, locationToday);
+                    return date ? (
+                      <Pressable
+                        key={date.toISOString()}
+                        accessibilityRole="button"
+                        accessibilityLabel={date.toLocaleDateString([], { dateStyle: 'full' }) + (isToday ? ', today' : '')}
+                        accessibilityState={{ selected }}
+                        onPress={() => selectCalendarDate(date)}
+                        style={styles.calendarDay}
+                      >
+                        <View style={[styles.calendarDayBadge, selected && styles.calendarDaySelected, isToday && styles.calendarDayToday]}>
+                          <Text style={[styles.calendarDayText, selected && styles.calendarDayTextSelected]}>{dayNumber}</Text>
+                        </View>
+                      </Pressable>
+                    ) : (
+                      <View key={`empty-${index}`} style={styles.calendarDay} />
+                    );
+                  })}
+                </View>
+              </ScrollView>
+              <Pressable accessibilityRole="button" accessibilityLabel="Return to today"
+                style={styles.calendarTodayButton} onPress={() => selectCalendarDate(locationToday)}>
+                <MaterialCommunityIcons accessible={false} name="calendar-today" size={17} color={colors.accent} />
+                <Text style={styles.calendarTodayText}>Today</Text>
+              </Pressable>
+            </View>
+          </View>
+        </Modal>
+      )}
+      {!splashVisible && !!notice && (
+        <View pointerEvents="box-none" style={[styles.noticeOverlay, { top: safeTop + 8 }]}>
+          <View style={[styles.card, styles.noticeCard]}>
+            <MaterialCommunityIcons accessible={false} name="information-outline" size={20} color={colors.accent} />
+            <Text accessibilityLiveRegion="polite" style={styles.floatingNoticeText}>{notice}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss notification"
+              onPress={dismissNotice} style={styles.noticeDismiss}>
+              <MaterialCommunityIcons name="close" size={20} color={colors.muted} />
+            </Pressable>
+          </View>
+        </View>
+      )}
       {splashVisible && (
         <SplashScreen
           ready={themeLoaded && azanLoaded && calculationLoaded}
           version={appConfig.expo.version}
+          developer={APP_DEVELOPER}
           onFinish={() => setSplashVisible(false)}
         />
       )}
@@ -2641,7 +2671,7 @@ function DroppingCountdownCharacter({
 
   const rollingOffset = progress.interpolate({
     inputRange: [0, 1],
-    outputRange: [-52, 0],
+    outputRange: [-COUNTDOWN_DIGIT_HEIGHT, 0],
   });
 
   return (
@@ -2675,6 +2705,7 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   brandIdentity: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   brand: { color: '#17352c', fontSize: 17, fontWeight: '800' },
   brandCaption: { color: '#65796d', fontSize: 9, fontWeight: '700', letterSpacing: 1.1, marginTop: 2 },
+  quranBrandHeader: { width: '100%', maxWidth: 600, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 16, gap: 8 },
   brandRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   themeToggle: { width: 42, height: 42, borderRadius: 15, backgroundColor: '#e9f3e9',
     borderWidth: 1, borderColor: '#d8e6d9', alignItems: 'center', justifyContent: 'center' },
@@ -2786,7 +2817,13 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   vibrationPatternText: { color: '#718278', fontSize: 11, fontWeight: '700' },
   vibrationPatternTextSelected: { color: '#235341' },
   settingsPanel: { gap: 16 },
-  pageTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  pageTitleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 },
+  prayersHijriDate: { marginStart: 'auto', flexShrink: 1, color: '#235341', fontSize: 15, fontWeight: '700' },
+  noticeOverlay: { position: 'absolute', left: 12, right: 12, alignItems: 'center', zIndex: 100, elevation: 20 },
+  noticeCard: { width: '100%', maxWidth: 480, flexDirection: 'row', alignItems: 'center', borderRadius: 14,
+    gap: 8, paddingVertical: 6, paddingLeft: 12, paddingRight: 4, elevation: 8 },
+  floatingNoticeText: { flex: 1, minWidth: 0, color: '#17352c', fontSize: 14, lineHeight: 20 },
+  noticeDismiss: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   title: { color: '#17352c', fontSize: 30, fontWeight: '800', letterSpacing: -0.5 },
   label: { color: '#17352c', fontSize: 16, fontWeight: '600' },
   muted: { color: '#596c60', fontSize: 14, lineHeight: 21 },
@@ -2847,8 +2884,8 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   countdownCard: {
     backgroundColor: '#fff',
     borderRadius: 24,
-    padding: 18,
-    gap: 12,
+    padding: 14,
+    gap: 8,
     borderWidth: 1,
     borderColor: '#e1e9e1',
     shadowColor: '#17352c',
@@ -2857,26 +2894,27 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
     shadowRadius: 12,
     elevation: 2,
   },
-  countdownHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  countdownIconTile: { width: 50, height: 50, borderRadius: 17, backgroundColor: '#e9f3e9',
+  countdownHeader: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  countdownIconTile: { width: 40, height: 40, borderRadius: 13, backgroundColor: '#e9f3e9',
     alignItems: 'center', justifyContent: 'center' },
   countdownPrayerDetails: { flex: 1, gap: 2 },
   countdownEyebrow: { color: '#235341', fontSize: 11, fontWeight: '800', letterSpacing: 1.1 },
-  countdownPrayerName: { color: '#17352c', fontSize: 20, fontWeight: '800' },
+  countdownPrayerSummary: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8 },
+  countdownPrayerName: { color: '#17352c', fontSize: 18, fontWeight: '800' },
   countdownPrayerTime: { color: '#596c60', fontSize: 14, fontWeight: '600' },
   countdownTimerRow: { width: '100%', flexDirection: 'row', alignItems: 'center',
     justifyContent: 'center', gap: 10, paddingTop: 2 },
   countdownDigitSequence: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  countdownDigitViewport: { height: 52, overflow: 'hidden' },
-  countdownDigits: { color: '#235341', fontSize: 42, fontWeight: '800',
-    fontVariant: ['tabular-nums'], letterSpacing: -1, lineHeight: 52 },
+  countdownDigitViewport: { height: COUNTDOWN_DIGIT_HEIGHT, overflow: 'hidden' },
+  countdownDigits: { color: '#235341', fontSize: 36, fontWeight: '800',
+    fontVariant: ['tabular-nums'], letterSpacing: -1, lineHeight: COUNTDOWN_DIGIT_HEIGHT },
   countdownRemaining: { color: '#718278', fontSize: 11, fontWeight: '800',
     letterSpacing: 1 },
-  countdownProgressTrack: { height: 6, backgroundColor: '#edf1ec', borderRadius: 3, overflow: 'hidden' },
+  countdownProgressTrack: { height: 5, backgroundColor: '#edf1ec', borderRadius: 3, overflow: 'hidden' },
   countdownProgressFill: { height: '100%', borderRadius: 3, backgroundColor: '#235341' },
-  countdownFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  countdownFooterText: { color: '#718278', fontSize: 11, fontWeight: '600' },
-  countdownEmpty: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 76 },
+  countdownEmpty: { flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 48 },
+  prayerScheduleCard: { padding: 12, gap: 4 },
+  scheduleDetails: { color: '#596c60', fontSize: 11, lineHeight: 16 },
   scheduleHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   scheduleDateCopy: { flex: 1, gap: 2 },
   scheduleDate: { color: '#596c60', fontSize: 13, fontWeight: '600' },
@@ -2884,46 +2922,41 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   scheduleDateButton: { width: 34, height: 34, borderRadius: 12, backgroundColor: '#f7faf6',
     alignItems: 'center', justifyContent: 'center' },
   row: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, gap: 12 },
-  calendar: { borderTopWidth: 1, borderTopColor: '#b7cabc', paddingTop: 10, gap: 8 },
-  calendarHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  monthButton: { width: 36, height: 36, borderRadius: 10, backgroundColor: '#d9e8dc',
+  calendarOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 16,
+    backgroundColor: 'rgba(0, 0, 0, 0.42)' },
+  calendarCard: { width: '100%', maxWidth: 368, maxHeight: '94%', padding: 14, gap: 8 },
+  calendarBody: { flexGrow: 0, flexShrink: 1 },
+  calendarHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  calendarClose: { width: 44, height: 40, alignItems: 'center', justifyContent: 'center' },
+  calendarMonthLabel: { textAlign: 'center', flexShrink: 1 },
+  monthButton: { width: 40, height: 36, borderRadius: 10, backgroundColor: '#e9f3e9',
     alignItems: 'center', justifyContent: 'center' },
   calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
   weekday: { width: '14.2857%', height: 32, color: '#485d52', fontSize: 13,
     fontWeight: '700', textAlign: 'center', textAlignVertical: 'center' },
   calendarDay: { width: '14.2857%', height: 40, alignItems: 'center', justifyContent: 'center' },
-  calendarDaySelected: { backgroundColor: '#235341', borderRadius: 20 },
+  calendarDayBadge: { minWidth: 32, minHeight: 32, paddingHorizontal: 3, borderRadius: 16, borderWidth: 1,
+    borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+  calendarDayToday: { borderColor: '#235341' },
+  calendarDaySelected: { backgroundColor: '#235341' },
   calendarDayText: { color: '#17352c', fontSize: 15 },
   calendarDayTextSelected: { color: '#fff', fontWeight: '700' },
+  calendarTodayButton: { alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', gap: 6,
+    minHeight: 40, paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#e9f3e9' },
+  calendarTodayText: { color: '#235341', fontSize: 14, fontWeight: '700' },
   prayerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingVertical: 10, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: '#edf1ec', borderRadius: 12 },
+    minHeight: 42, paddingVertical: 3, paddingHorizontal: 6, borderBottomWidth: 1, borderBottomColor: '#edf1ec', borderRadius: 10 },
   prayerRowNext: { backgroundColor: '#e9f4e9' },
-  prayerInfo: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 },
-  prayerIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: '#e9f3e9',
+  prayerInfo: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
+  prayerIcon: { width: 28, height: 28, borderRadius: 9, backgroundColor: '#e9f3e9',
     alignItems: 'center', justifyContent: 'center' },
-  prayerCopy: { flex: 1, gap: 2 },
-  prayerActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  prayerTime: { color: '#17352c', fontSize: 18, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  azanToggle: { width: 38, height: 38, borderRadius: 14, backgroundColor: '#e2efe3',
+  prayerLabel: { flexShrink: 1, fontSize: 14 },
+  prayerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  prayerTime: { color: '#17352c', fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  prayerToggleSpace: { width: 34 },
+  azanToggle: { width: 34, height: 34, borderRadius: 10, backgroundColor: '#e2efe3',
     alignItems: 'center', justifyContent: 'center' },
   azanToggleOff: { backgroundColor: '#f0f1ed' },
-  quranHero: {
-    alignItems: 'center',
-    backgroundColor: '#e3ede4',
-    borderRadius: 28,
-    paddingVertical: 34,
-    paddingHorizontal: 24,
-    gap: 16,
-    borderWidth: 1,
-    borderColor: '#d5e4d7',
-  },
-  quranIconTile: { width: 82, height: 82, borderRadius: 28, backgroundColor: '#235341',
-    alignItems: 'center', justifyContent: 'center' },
-  heroTitle: { color: '#17352c', fontSize: 23, fontWeight: '800', textAlign: 'center' },
-  heroDescription: { color: '#596c60', fontSize: 15, lineHeight: 23, textAlign: 'center' },
-  comingSoon: { flexDirection: 'row', alignItems: 'center', gap: 7,
-    backgroundColor: '#fff', borderRadius: 18, paddingVertical: 9, paddingHorizontal: 13 },
-  comingSoonText: { color: '#235341', fontSize: 13, fontWeight: '700' },
   emptyState: { alignItems: 'center', gap: 12, paddingVertical: 20 },
   compass: {
     width: '100%',
@@ -3105,13 +3138,13 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   },
   aboutDetailRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: 12,
     paddingVertical: 8,
   },
-  aboutDetailLabel: { color: '#718278', fontSize: 13, fontWeight: '600' },
-  aboutDetailValue: { color: '#17352c', fontSize: 13, fontWeight: '600', textAlign: 'right', flexShrink: 1 },
+  aboutDetailLabel: { flexBasis: '33%', flexShrink: 1, color: '#718278', fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  aboutDetailValue: { flex: 1, minWidth: 0, color: '#17352c', fontSize: 13, lineHeight: 18, textAlign: 'right' },
   aboutDetailHighlight: { color: '#235341', fontSize: 14, fontWeight: '800', textAlign: 'right' },
 };
 

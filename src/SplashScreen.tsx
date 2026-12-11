@@ -11,12 +11,13 @@ import {
 type SplashScreenProps = {
   ready: boolean;
   version: string;
+  developer: string;
   onFinish: () => void;
 };
 
 const MIN_SPLASH_MS = 2100;
 
-export function SplashScreen({ ready, version, onFinish }: SplashScreenProps) {
+export function SplashScreen({ ready, version, developer, onFinish }: SplashScreenProps) {
   const overlayOpacity = useRef(new Animated.Value(1)).current;
   const overlayScale = useRef(new Animated.Value(1)).current;
   const logoScale = useRef(new Animated.Value(0.72)).current;
@@ -24,8 +25,6 @@ export function SplashScreen({ ready, version, onFinish }: SplashScreenProps) {
   const titleOpacity = useRef(new Animated.Value(0)).current;
   const titleOffset = useRef(new Animated.Value(18)).current;
   const shimmerProgress = useRef(new Animated.Value(0)).current;
-  const footerOpacity = useRef(new Animated.Value(0)).current;
-  const footerOffset = useRef(new Animated.Value(14)).current;
   const ringOneProgress = useRef(new Animated.Value(0)).current;
   const ringTwoProgress = useRef(new Animated.Value(0)).current;
   const minDelayElapsed = useRef(false);
@@ -69,20 +68,6 @@ export function SplashScreen({ ready, version, onFinish }: SplashScreenProps) {
           toValue: 1,
           duration: 620,
           easing: Easing.inOut(Easing.quad),
-          useNativeDriver: true,
-        }),
-      ]),
-      Animated.parallel([
-        Animated.timing(footerOpacity, {
-          toValue: 1,
-          duration: 360,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.timing(footerOffset, {
-          toValue: 0,
-          duration: 360,
-          easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
       ]),
@@ -238,19 +223,10 @@ export function SplashScreen({ ready, version, onFinish }: SplashScreenProps) {
         </Animated.View>
       </View>
 
-      <Animated.View
-        style={[
-          styles.footer,
-          {
-            opacity: footerOpacity,
-            transform: [{ translateY: footerOffset }],
-          },
-        ]}
-      >
-        <Text style={styles.developerEyebrow}>DEVELOPED BY</Text>
-        <Text style={styles.developerName}>Muhthaseem</Text>
+      <View style={styles.footer}>
+        <Text style={styles.developerCredit}>Developed by {developer}</Text>
         <Text style={styles.versionText}>Version {version}</Text>
-      </Animated.View>
+      </View>
     </Animated.View>
   );
 }
@@ -361,25 +337,12 @@ const styles = StyleSheet.create({
   footer: {
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderRadius: 18,
-    backgroundColor: '#132019',
-    borderWidth: 1,
-    borderColor: '#253C2F',
-    minWidth: 210,
   },
-  developerEyebrow: {
-    color: '#42C58A',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.8,
-  },
-  developerName: {
+  developerCredit: {
     color: '#F4F5F4',
-    fontSize: 18,
-    fontWeight: '800',
-    letterSpacing: 0.2,
+    fontSize: 14,
+    fontWeight: '600',
+    textAlign: 'center',
   },
   versionText: {
     color: '#88998F',

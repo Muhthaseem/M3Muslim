@@ -2,7 +2,9 @@
 
 M3 Muslim is an Android-first mobile app for prayer times and Azan alerts, Quran reading, and Qibla direction, developed by **Muhthaseem**. The Expo and TypeScript starter has three tabs, foreground GPS, on-device prayer times, an in-app countdown, and a Qibla bearing with a live arrow when the device supplies a usable true-north heading.
 
-The app starts with Muslim World League and Standard Asr, and lets users select other calculation methods, Hanafi Asr, and per-prayer minute adjustments. Prayer times use the saved location's IANA time zone, resolved from coordinates with an offline lookup. City search uses the device geocoder; once a location is saved, prayer calculations and reminders work offline. The Quran screen is a placeholder for the source-verified reader. Prayer reminders and Azan alerts are scheduled locally; the in-app countdown and home-screen widget do not require a persistent notification.
+The app starts with Muslim World League and Standard Asr, and lets users select other calculation methods, Hanafi Asr, and per-prayer minute adjustments. Prayer times use the saved location's IANA time zone, resolved from coordinates with an offline lookup. City search uses the device geocoder. Once a location is saved, prayer calculations and reminders work offline. Prayer reminders and Azan alerts are scheduled locally.
+
+The Quran tab includes all 114 surahs, a Juz index, bundled Arabic text and English transliteration, and selectable English, Tamil, and Sinhala translations. Alafasy recitation streams or plays from a user download. Word highlighting is shown where validated timing data is available. Learn includes the 28 Arabic letters and recorded letter names. My Progress stores bookmarks, reading and listening positions, and completed letters locally. See the [Quran content credits](src/quran/data/CREDITS.md).
 
 ## Run and build
 

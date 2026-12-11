@@ -1,7 +1,13 @@
 <resources>
   <string name="prayer_widget_interval_progress">Progress through the current prayer interval</string>
+  <string name="prayer_widget_day_progress">Progress from Fajr to Isha today</string>
   <string name="prayer_times_widget_label">Prayer Day Curve</string>
   <string name="prayer_times_widget_description">A live sun curve, next prayer, and Hijri date for today.</string>
   <string name="prayer_countdown_widget_label">Prayer Countdown</string>
-  <string name="prayer_countdown_widget_description">Next prayer countdown, day progress, and prayer times.</string>
+  <string name="prayer_countdown_widget_description">Live prayer countdown, day progress, sunrise, and five prayer times.</string>
+  <string name="prayer_live_clock_widget_label">Prayer Clock &amp; Curve</string>
+  <string name="prayer_live_clock_widget_description">Current time, next prayer, and a sun curve with all five azan times.</string>
+  <string name="prayer_clock_widget_empty">Open M3 Muslim to load prayer times</string>
+  <string name="prayer_weather_widget_label">Prayer Clock &amp; Weather</string>
+  <string name="prayer_weather_widget_description">Live clock, local weather, and prayer times.</string>
 </resources>

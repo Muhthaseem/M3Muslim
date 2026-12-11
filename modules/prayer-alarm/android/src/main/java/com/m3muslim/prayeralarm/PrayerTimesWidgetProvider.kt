@@ -9,14 +9,12 @@ import android.content.Intent
 import android.os.Build
 import android.widget.RemoteViews
 import org.json.JSONObject
-import android.icu.text.SimpleDateFormat as IcuSimpleDateFormat
-import android.icu.util.IslamicCalendar
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-class PrayerTimesWidgetProvider : AppWidgetProvider() {
+open class PrayerTimesWidgetProvider : AppWidgetProvider() {
   override fun onUpdate(
     context: Context,
     appWidgetManager: AppWidgetManager,
@@ -69,6 +67,7 @@ class PrayerTimesWidgetProvider : AppWidgetProvider() {
         .apply()
       updateAll(context)
       PrayerClockWeatherWidgetProvider.updateAll(context)
+      PrayerWeatherWidgetProvider.updateAll(context)
     }
 
     fun requestPin(context: Context, automatic: Boolean): Boolean {
@@ -89,19 +88,24 @@ class PrayerTimesWidgetProvider : AppWidgetProvider() {
       return requested
     }
 
-    fun updateAll(context: Context) {
-      val manager = AppWidgetManager.getInstance(context)
-      val component = ComponentName(context, PrayerTimesWidgetProvider::class.java)
-      val ids = manager.getAppWidgetIds(component)
-      if (ids.isEmpty()) return
-
+    internal fun readData(context: Context): JSONObject? {
       val dataString = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         .getString(KEY_DATA, null)
-      val data = try {
+      return try {
         dataString?.let(::JSONObject)
       } catch (_: org.json.JSONException) {
         null
       }
+    }
+
+    fun updateAll(context: Context) {
+      val manager = AppWidgetManager.getInstance(context)
+      val component = ComponentName(context, PrayerTimesWidgetProvider::class.java)
+      val ids = manager.getAppWidgetIds(component)
+      val liveIds = manager.getAppWidgetIds(ComponentName(context, PrayerLiveClockWidgetProvider::class.java))
+      if (ids.isEmpty() && liveIds.isEmpty()) return
+
+      val data = readData(context)
       val now = System.currentTimeMillis()
       val upcoming = findNextPrayer(data, now)
       val timeZone = TimeZone.getTimeZone(
@@ -114,13 +118,13 @@ class PrayerTimesWidgetProvider : AppWidgetProvider() {
       val date = SimpleDateFormat("MMM d", Locale.getDefault()).apply {
         this.timeZone = timeZone
       }.format(Date(now))
-      val hijriDate = formatHijriDate(now, timeZone)
+      val hijriDate = HijriDateFormat.format(now, timeZone, compact = true)
       val location = data?.optString("locationLabel").orEmpty()
         .ifBlank { "Set your location" }
       val countdown = upcoming?.let { formatRemaining(it.second - now) }.orEmpty()
       val prayerName = upcoming?.let { "Next · ${it.first}" } ?: "Prayer Day Curve"
       val prayerTime = upcoming?.second?.let { formatPrayerTime(it, timeZone) }.orEmpty()
-      val timeline = PrayerTimelineChart.render(today, now, upcoming, timeZone)
+      val timeline = if (ids.isNotEmpty()) PrayerTimelineChart.render(today, now, upcoming, timeZone) else null
 
       ids.forEach { id ->
         val views = RemoteViews(context.packageName, R.layout.prayer_times_widget_graph)
@@ -146,6 +150,12 @@ class PrayerTimesWidgetProvider : AppWidgetProvider() {
         views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, id))
         manager.updateAppWidget(id, views)
       }
+
+      if (liveIds.isNotEmpty()) {
+        PrayerLiveClockWidgetProvider.updateWidgets(
+          context, manager, liveIds, today, now, upcoming, timeZone, date, hijriDate, location, prayerTime
+        )
+      }
     }
 
     internal fun findNextPrayer(data: JSONObject?, now: Long): Pair<String, Long>? {
@@ -166,16 +176,6 @@ class PrayerTimesWidgetProvider : AppWidgetProvider() {
       return (0 until schedules.length())
         .mapNotNull(schedules::optJSONObject)
         .firstOrNull { it.optString("dateKey") == dateKey }
-    }
-
-    internal fun formatHijriDate(timestamp: Long, timeZone: TimeZone): String {
-      val calendar = IslamicCalendar().apply {
-        this.timeZone = android.icu.util.TimeZone.getTimeZone(timeZone.id)
-        timeInMillis = timestamp
-      }
-      return IcuSimpleDateFormat("d MMM", Locale.getDefault()).apply {
-        this.calendar = calendar
-      }.format(Date(timestamp))
     }
 
     internal fun formatRemaining(milliseconds: Long): String {

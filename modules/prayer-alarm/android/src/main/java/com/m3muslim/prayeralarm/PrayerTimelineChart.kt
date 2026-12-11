@@ -9,7 +9,10 @@ import android.graphics.Path
 import android.graphics.Shader
 import android.graphics.Typeface
 import org.json.JSONObject
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.PI
 import kotlin.math.sin
@@ -27,6 +30,7 @@ internal object PrayerTimelineChart {
   private const val TRACK = 0xFF688678.toInt()
 
   private val eventNames = setOf("Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha")
+  private val shortLabels = mapOf("Fajr" to "FJR", "Dhuhr" to "DHR", "Asr" to "ASR", "Maghrib" to "MGB", "Isha" to "ISH")
 
   private data class Event(val name: String, val time: Long)
 
@@ -34,7 +38,8 @@ internal object PrayerTimelineChart {
     daySchedule: JSONObject?,
     now: Long,
     nextPrayer: Pair<String, Long>?,
-    timeZone: TimeZone
+    timeZone: TimeZone,
+    withAzanTimes: Boolean = false
   ): Bitmap? {
     val prayers = daySchedule?.optJSONArray("prayers") ?: return null
     val calendar = Calendar.getInstance(timeZone).apply {
@@ -58,22 +63,26 @@ internal object PrayerTimelineChart {
     val sunset = daySchedule.optLong("sunsetAt").takeIf { it in (sunrise + 1) until dayEnd }
       ?: events.firstOrNull { it.name == "Maghrib" && it.time > sunrise }?.time
       ?: return null
+    val horizon = if (withAzanTimes) 126f else HORIZON
+    val height = if (withAzanTimes) 210 else HEIGHT
+    val labelledEvents = if (withAzanTimes) events.filter { it.name in shortLabels } else events
+    if (labelledEvents.isEmpty()) return null
 
     fun xAt(time: Long): Float =
       LEFT + (RIGHT - LEFT) * ((time - dayStart).toFloat() / (dayEnd - dayStart))
 
     fun yAt(time: Long): Float {
-      if (time !in sunrise..sunset) return HORIZON
+      if (time !in sunrise..sunset) return horizon
       val daylight = (time - sunrise).toDouble() / (sunset - sunrise)
-      return HORIZON - (HORIZON - PEAK) * sin(PI * daylight).toFloat()
+      return horizon - (horizon - PEAK) * sin(PI * daylight).toFloat()
     }
 
-    val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+    val bitmap = Bitmap.createBitmap(WIDTH, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     paint.color = 0xFF364E43.toInt()
     paint.strokeWidth = 1.5f
-    canvas.drawLine(LEFT, HORIZON, RIGHT, HORIZON, paint)
+    canvas.drawLine(LEFT, horizon, RIGHT, horizon, paint)
 
     fun curve(start: Long, end: Long) = Path().apply {
       moveTo(xAt(start), yAt(start))
@@ -85,12 +94,12 @@ internal object PrayerTimelineChart {
 
     val daylightPath = curve(sunrise, sunset)
     val fill = Path(daylightPath).apply {
-      lineTo(xAt(sunset), HORIZON)
-      lineTo(xAt(sunrise), HORIZON)
+      lineTo(xAt(sunset), horizon)
+      lineTo(xAt(sunrise), horizon)
       close()
     }
     paint.shader = LinearGradient(
-      0f, PEAK, 0f, HORIZON, 0x448FE5B8, 0x048FE5B8, Shader.TileMode.CLAMP
+      0f, PEAK, 0f, horizon, 0x448FE5B8, 0x048FE5B8, Shader.TileMode.CLAMP
     )
     canvas.drawPath(fill, paint)
     paint.shader = null
@@ -109,32 +118,36 @@ internal object PrayerTimelineChart {
     val elapsedEnd = minOf(current, sunset)
     paint.strokeWidth = 3.5f
     paint.color = MINT
-    canvas.drawLine(LEFT, HORIZON, xAt(elapsedStart), HORIZON, paint)
+    canvas.drawLine(LEFT, horizon, xAt(elapsedStart), horizon, paint)
     if (elapsedEnd > sunrise) canvas.drawPath(curve(sunrise, elapsedEnd), paint)
-    if (current > sunset) canvas.drawLine(xAt(sunset), HORIZON, xAt(current), HORIZON, paint)
+    if (current > sunset) canvas.drawLine(xAt(sunset), horizon, xAt(current), horizon, paint)
     paint.style = Paint.Style.FILL
 
     val currentX = xAt(current)
     val currentY = yAt(current)
     paint.color = 0x667CA993
     paint.strokeWidth = 1.4f
-    canvas.drawLine(currentX, 9f, currentX, 100f, paint)
+    canvas.drawLine(currentX, 9f, currentX, horizon + 12f, paint)
 
     val labels = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      textSize = 18f
+      textSize = if (withAzanTimes) 24f else 18f
       textAlign = Paint.Align.CENTER
       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
-    val positions = events.map { xAt(it.time).coerceIn(44f, WIDTH - 44f) }.toMutableList()
+    val positions = labelledEvents.map { xAt(it.time).coerceIn(44f, WIDTH - 44f) }.toMutableList()
+    val spacing = if (withAzanTimes) 86f else 69f
+    val shortTime = if (withAzanTimes) SimpleDateFormat("HH:mm", Locale.getDefault()).apply {
+      this.timeZone = timeZone
+    } else null
     // Keep the labels legible even when adjacent prayers fall close together.
     for (index in 1 until positions.size) {
-      positions[index] = maxOf(positions[index], positions[index - 1] + 69f)
+      positions[index] = maxOf(positions[index], positions[index - 1] + spacing)
     }
     positions[positions.lastIndex] = minOf(positions.last(), WIDTH - 44f)
     for (index in positions.lastIndex - 1 downTo 0) {
-      positions[index] = minOf(positions[index], positions[index + 1] - 69f)
+      positions[index] = minOf(positions[index], positions[index + 1] - spacing)
     }
-    events.forEachIndexed { index, event ->
+    labelledEvents.forEachIndexed { index, event ->
       val x = xAt(event.time)
       val y = yAt(event.time)
       val labelX = positions[index]
@@ -145,14 +158,16 @@ internal object PrayerTimelineChart {
         else -> MUTED
       }
       paint.color = if (isNext) MINT else 0xFF587366.toInt()
-      canvas.drawLine(x, y + 4f, x, 96f, paint)
-      canvas.drawLine(x, 96f, labelX, 106f, paint)
+      canvas.drawLine(x, y + 4f, x, horizon + 8f, paint)
+      canvas.drawLine(x, horizon + 8f, labelX, horizon + 18f, paint)
       paint.color = 0xFF14231C.toInt()
       canvas.drawCircle(x, y, if (isNext) 7f else 5f, paint)
       paint.color = color
       canvas.drawCircle(x, y, if (isNext) 4.5f else 3f, paint)
       labels.color = color
-      canvas.drawText(event.name, labelX, 128f, labels)
+      canvas.drawText(if (withAzanTimes) shortLabels.getValue(event.name) else event.name,
+        labelX, horizon + 42f - if (withAzanTimes) 0f else 2f, labels)
+      if (shortTime != null) canvas.drawText(shortTime.format(Date(event.time)), labelX, horizon + 73f, labels)
     }
 
     paint.color = 0x448FE5B8

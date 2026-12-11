@@ -9,6 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
+import android.os.SystemClock
+import android.text.format.DateFormat
+import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONArray
 import org.json.JSONObject
@@ -44,6 +47,7 @@ class PrayerClockWeatherWidgetProvider : AppWidgetProvider() {
   }
 
   override fun onDisabled(context: Context) {
+    schedulePrayerBoundary(context, null)
     cancelRefreshIfUnused(context)
   }
 
@@ -51,12 +55,16 @@ class PrayerClockWeatherWidgetProvider : AppWidgetProvider() {
     super.onReceive(context, intent)
     if (
       intent.action == ACTION_REFRESH ||
+      intent.action == ACTION_PRAYER_BOUNDARY ||
       intent.action == Intent.ACTION_TIME_CHANGED ||
       intent.action == Intent.ACTION_TIMEZONE_CHANGED ||
       intent.action == Intent.ACTION_DATE_CHANGED
     ) {
       updateAll(context)
-      PrayerTimesWidgetProvider.updateAll(context)
+      if (intent.action != ACTION_PRAYER_BOUNDARY) {
+        PrayerTimesWidgetProvider.updateAll(context)
+        PrayerWeatherWidgetProvider.updateAll(context)
+      }
     }
   }
 
@@ -66,6 +74,8 @@ class PrayerClockWeatherWidgetProvider : AppWidgetProvider() {
     private const val PIN_REQUESTED_KEY = "clock_weather_pin_request_sent"
     private const val REFRESH_REQUEST_CODE = 9382
     private const val ACTION_REFRESH = "com.m3muslim.prayeralarm.REFRESH_PRAYER_COUNTDOWN_WIDGET"
+    private const val ACTION_PRAYER_BOUNDARY = "com.m3muslim.prayeralarm.UPDATE_COUNTDOWN_AT_PRAYER"
+    private const val PRAYER_BOUNDARY_REQUEST_CODE = 9383
     private const val REFRESH_INTERVAL_MILLIS = 60_000L
 
     fun requestPin(context: Context, automatic: Boolean): Boolean {
@@ -112,46 +122,41 @@ class PrayerClockWeatherWidgetProvider : AppWidgetProvider() {
       val daySchedule = PrayerTimesWidgetProvider.findDaySchedule(data, today)
       val prayers = daySchedule?.optJSONArray("prayers")
       val nextPrayer = PrayerTimesWidgetProvider.findNextPrayer(data, now)
-      val progress = currentPrayerProgress(data, now)
+      val progress = prayerDayProgress(prayers, now)
       val date = SimpleDateFormat("MMM d", Locale.getDefault()).apply {
         this.timeZone = timeZone
       }.format(Date(now))
-      val hijriDate = PrayerTimesWidgetProvider.formatHijriDate(now, timeZone)
+      val hijriDate = HijriDateFormat.format(now, timeZone, compact = true)
       val location = data.optString("locationLabel").ifBlank { "Set your location" }
-      val compactTime = SimpleDateFormat("HH:mm", Locale.getDefault()).apply {
-        this.timeZone = timeZone
-      }
-      val nextPrayerText = nextPrayer?.let { "${it.first} · ${compactTime.format(Date(it.second))}" }
-        ?: "Prayer Countdown"
-      val countdown = nextPrayer?.let { PrayerTimesWidgetProvider.formatRemaining(it.second - now) }.orEmpty()
+      val nextName = nextPrayer?.first
+      val countdownBase = nextPrayer?.let { SystemClock.elapsedRealtime() + (it.second - now) }
 
       ids.forEach { id ->
         val views = RemoteViews(context.packageName, R.layout.prayer_times_widget)
         views.setTextViewText(R.id.widget_date, date)
         views.setTextViewText(R.id.widget_hijri, hijriDate)
         views.setTextViewText(R.id.widget_location, location)
-        views.setTextViewText(R.id.widget_next_prayer, nextPrayerText)
-        views.setTextViewText(R.id.widget_countdown, countdown)
-        views.setProgressBar(R.id.widget_progress, 100, (progress * 100).roundToInt(), false)
-        setPrayerTime(views, prayers, "Fajr", R.id.fajr_label, R.id.fajr_time, nextPrayer, compactTime)
-        setPrayerTime(views, prayers, "Dhuhr", R.id.dhuhr_label, R.id.dhuhr_time, nextPrayer, compactTime)
-        setPrayerTime(views, prayers, "Asr", R.id.asr_label, R.id.asr_time, nextPrayer, compactTime)
-        setPrayerTime(views, prayers, "Maghrib", R.id.maghrib_label, R.id.maghrib_time, nextPrayer, compactTime)
-        setPrayerTime(views, prayers, "Isha", R.id.isha_label, R.id.isha_time, nextPrayer, compactTime)
+        views.setImageViewResource(R.id.widget_prayer_icon, if (nextName == "Fajr" || nextName == "Isha")
+          R.drawable.ic_prayer_widget_moon else R.drawable.ic_prayer_widget_sun)
+        views.setViewVisibility(R.id.widget_countdown, if (countdownBase == null) View.GONE else View.VISIBLE)
+        views.setViewVisibility(R.id.widget_next_prayer, if (countdownBase == null) View.VISIBLE else View.GONE)
+        views.setTextViewText(R.id.widget_next_prayer, context.getString(R.string.prayer_clock_widget_empty))
+        views.setChronometerCountDown(R.id.widget_countdown, true)
+        views.setChronometer(R.id.widget_countdown, countdownBase ?: SystemClock.elapsedRealtime(),
+          nextName?.let { "%s until $it" }, countdownBase != null)
+        views.setProgressBar(R.id.widget_progress, 1000, (progress * 1000).roundToInt(), false)
+        setPrayerTimes(context, views, prayers, nextPrayer, now, timeZone)
         views.setOnClickPendingIntent(
           R.id.widget_root,
           PrayerTimesWidgetProvider.openAppIntent(context, id + 10_000)
         )
         manager.updateAppWidget(id, views)
       }
+      schedulePrayerBoundary(context, nextPrayer?.second)
     }
 
     fun scheduleRefresh(context: Context) {
-      val manager = AppWidgetManager.getInstance(context)
-      val hasWidgets =
-        manager.getAppWidgetIds(ComponentName(context, PrayerTimesWidgetProvider::class.java)).isNotEmpty() ||
-          manager.getAppWidgetIds(ComponentName(context, PrayerClockWeatherWidgetProvider::class.java)).isNotEmpty()
-      if (!hasWidgets) return
+      if (!hasWidgets(context)) return
       val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
       alarmManager.setInexactRepeating(
         AlarmManager.RTC,
@@ -162,12 +167,15 @@ class PrayerClockWeatherWidgetProvider : AppWidgetProvider() {
     }
 
     fun cancelRefreshIfUnused(context: Context) {
-      val manager = AppWidgetManager.getInstance(context)
-      val hasWidgets =
-        manager.getAppWidgetIds(ComponentName(context, PrayerTimesWidgetProvider::class.java)).isNotEmpty() ||
-          manager.getAppWidgetIds(ComponentName(context, PrayerClockWeatherWidgetProvider::class.java)).isNotEmpty()
-      if (hasWidgets) return
+      if (hasWidgets(context)) return
       context.getSystemService(AlarmManager::class.java)?.cancel(refreshIntent(context))
+    }
+
+    private fun hasWidgets(context: Context): Boolean {
+      val manager = AppWidgetManager.getInstance(context)
+      return listOf(PrayerTimesWidgetProvider::class.java, PrayerClockWeatherWidgetProvider::class.java,
+        PrayerLiveClockWidgetProvider::class.java, PrayerWeatherWidgetProvider::class.java)
+        .any { manager.getAppWidgetIds(ComponentName(context, it)).isNotEmpty() }
     }
 
     private fun refreshIntent(context: Context): PendingIntent {
@@ -182,51 +190,79 @@ class PrayerClockWeatherWidgetProvider : AppWidgetProvider() {
       )
     }
 
-    private fun currentPrayerProgress(data: JSONObject, now: Long): Float {
-      val days = data.optJSONArray("days") ?: return 0f
-      val prayerKeys = setOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
-      val events = buildList {
-        for (dayIndex in 0 until days.length()) {
-          val prayers = days.optJSONObject(dayIndex)?.optJSONArray("prayers") ?: continue
-          for (prayerIndex in 0 until prayers.length()) {
-            val prayer = prayers.optJSONObject(prayerIndex) ?: continue
-            if (prayer.optString("key") in prayerKeys) {
-              val timestamp = prayer.optLong("triggerAt")
-              if (timestamp > 0L) add(timestamp)
-            }
-          }
-        }
-      }.sorted()
-      val previous = events.lastOrNull { it <= now } ?: return 0f
-      val next = events.firstOrNull { it > now } ?: return 1f
-      return ((now - previous).toFloat() / (next - previous).coerceAtLeast(1L))
-        .coerceIn(0f, 1f)
+    private fun schedulePrayerBoundary(context: Context, nextTime: Long?) {
+      val manager = context.getSystemService(AlarmManager::class.java) ?: return
+      val intent = Intent(context, PrayerClockWeatherWidgetProvider::class.java).setAction(ACTION_PRAYER_BOUNDARY)
+      val pending = PendingIntent.getBroadcast(context, PRAYER_BOUNDARY_REQUEST_CODE, intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+      if (nextTime == null) {
+        manager.cancel(pending)
+        return
+      }
+      try {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || manager.canScheduleExactAlarms()) {
+          manager.setExact(AlarmManager.RTC, nextTime, pending)
+        } else manager.set(AlarmManager.RTC, nextTime, pending)
+      } catch (_: SecurityException) {
+        manager.set(AlarmManager.RTC, nextTime, pending)
+      }
+    }
+
+    private fun prayerTimestamp(prayers: JSONArray?, name: String): Long =
+      (0 until (prayers?.length() ?: 0))
+        .mapNotNull { prayers?.optJSONObject(it) }.firstOrNull { it.optString("key") == name }
+        ?.optLong("triggerAt") ?: 0L
+
+    private fun prayerDayProgress(prayers: JSONArray?, now: Long): Float {
+      val first = prayerTimestamp(prayers, "Fajr")
+      val last = prayerTimestamp(prayers, "Isha")
+      if (first <= 0 || last <= first) return 0f
+      return ((now - first).toFloat() / (last - first)).coerceIn(0f, 1f)
+    }
+
+    internal fun setPrayerTimes(
+      context: Context,
+      views: RemoteViews,
+      prayers: JSONArray?,
+      nextPrayer: Pair<String, Long>?,
+      now: Long,
+      timeZone: TimeZone
+    ) {
+      val format = SimpleDateFormat(if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm", Locale.getDefault()).apply {
+        this.timeZone = timeZone
+      }
+      setPrayerTime(context, views, prayers, "Fajr", R.id.fajr_label, R.id.fajr_time, nextPrayer, now, format)
+      setPrayerTime(context, views, prayers, "Sunrise", R.id.sunrise_label, R.id.sunrise_time, nextPrayer, now, format)
+      setPrayerTime(context, views, prayers, "Dhuhr", R.id.dhuhr_label, R.id.dhuhr_time, nextPrayer, now, format)
+      setPrayerTime(context, views, prayers, "Asr", R.id.asr_label, R.id.asr_time, nextPrayer, now, format)
+      setPrayerTime(context, views, prayers, "Maghrib", R.id.maghrib_label, R.id.maghrib_time, nextPrayer, now, format)
+      setPrayerTime(context, views, prayers, "Isha", R.id.isha_label, R.id.isha_time, nextPrayer, now, format)
     }
 
     private fun setPrayerTime(
+      context: Context,
       views: RemoteViews,
       prayers: JSONArray?,
       prayer: String,
       labelId: Int,
       timeId: Int,
       nextPrayer: Pair<String, Long>?,
+      now: Long,
       timeFormat: SimpleDateFormat
     ) {
-      var timestamp = 0L
-      if (prayers != null) {
-        for (index in 0 until prayers.length()) {
-          val item = prayers.optJSONObject(index) ?: continue
-          if (item.optString("key") == prayer) {
-            timestamp = item.optLong("triggerAt")
-            break
-          }
-        }
-      }
+      val timestamp = prayerTimestamp(prayers, prayer)
       val isNext = nextPrayer?.first == prayer && nextPrayer.second == timestamp
-      val color = Color.parseColor(if (isNext) "#8FE5B8" else "#BCCBC3")
+      val color = when {
+        isNext -> context.getColor(R.color.prayer_widget_mint)
+        timestamp in 1 until now -> Color.rgb(150, 165, 157)
+        else -> context.getColor(R.color.prayer_widget_secondary)
+      }
       views.setTextColor(labelId, color)
       views.setTextViewText(timeId, if (timestamp > 0L) timeFormat.format(Date(timestamp)) else "—")
-      views.setTextColor(timeId, if (isNext) color else Color.WHITE)
+      views.setTextColor(timeId, if (isNext || timestamp in 1 until now) color else Color.WHITE)
+      views.setContentDescription(timeId, if (timestamp > 0L) {
+        "$prayer ${PrayerTimesWidgetProvider.formatPrayerTime(timestamp, timeFormat.timeZone)}"
+      } else "$prayer unavailable")
     }
   }
 }

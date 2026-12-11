@@ -1,0 +1,62 @@
+[
+    {
+        "path":  "/translations/en-rwwad/",
+        "edition":  "english_rwwad",
+        "language":  "english",
+        "code":  "en",
+        "direction":  "ltr",
+        "author":  "English Translation - Rowwad Translation Center",
+        "source":  "https://quranenc.com/en/browse/english_rwwad/",
+        "license":  {
+                        "status":  "granted",
+                        "text":  "QuranEnc.com permits download and re-publication of translation contents on 7 conditions: no modification/addition/deletion; credit the publisher and QuranEnc.com; state the version number; keep the transcript information; report notes back; keep up to date with the latest version; no inappropriate advertising.",
+                        "url":  "https://quranenc.com/en/home/api"
+                    },
+        "version":  "1.0.19",
+        "chapters":  114,
+        "files":  {
+                      "quran":  "/translations/en-rwwad/quran.json",
+                      "chapters":  "/translations/en-rwwad/chapters/{1-114}.json"
+                  }
+    },
+    {
+        "path":  "/translations/ta-baqavi/",
+        "edition":  "tamil_baqavi",
+        "language":  "tamil",
+        "code":  "ta",
+        "direction":  "ltr",
+        "author":  "Tamil Translation - Abdulhamid Baqawi",
+        "source":  "https://quranenc.com/en/browse/tamil_baqavi/",
+        "license":  {
+                        "status":  "granted",
+                        "text":  "QuranEnc.com permits download and re-publication of translation contents on 7 conditions: no modification/addition/deletion; credit the publisher and QuranEnc.com; state the version number; keep the transcript information; report notes back; keep up to date with the latest version; no inappropriate advertising.",
+                        "url":  "https://quranenc.com/en/home/api"
+                    },
+        "version":  "1.0.1",
+        "chapters":  114,
+        "files":  {
+                      "quran":  "/translations/ta-baqavi/quran.json",
+                      "chapters":  "/translations/ta-baqavi/chapters/{1-114}.json"
+                  }
+    },
+    {
+        "path":  "/translations/si-mahir/",
+        "edition":  "sinhalese_mahir",
+        "language":  "sinhalese",
+        "code":  "si",
+        "direction":  "ltr",
+        "author":  "Sinhalese Translation - Rowwad Translation Center",
+        "source":  "https://quranenc.com/en/browse/sinhalese_mahir/",
+        "license":  {
+                        "status":  "granted",
+                        "text":  "QuranEnc.com permits download and re-publication of translation contents on 7 conditions: no modification/addition/deletion; credit the publisher and QuranEnc.com; state the version number; keep the transcript information; report notes back; keep up to date with the latest version; no inappropriate advertising.",
+                        "url":  "https://quranenc.com/en/home/api"
+                    },
+        "version":  "1.0.6",
+        "chapters":  114,
+        "files":  {
+                      "quran":  "/translations/si-mahir/quran.json",
+                      "chapters":  "/translations/si-mahir/chapters/{1-114}.json"
+                  }
+    }
+]

@@ -8,8 +8,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.icu.text.SimpleDateFormat as IcuSimpleDateFormat
-import android.icu.util.IslamicCalendar
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -193,7 +191,7 @@ class PrayerAlarmActivity : Activity() {
     val gregorian = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).apply {
       timeZone = activeTimeZone
     }.format(Date(now))
-    val hijri = formatHijriDate(now, activeTimeZone)
+    val hijri = HijriDateFormat.format(now, activeTimeZone)
     findViewById<TextView>(R.id.alarm_date_line).text = "$gregorian  ·  $hijri"
   }
 
@@ -201,16 +199,6 @@ class PrayerAlarmActivity : Activity() {
     SimpleDateFormat("h:mm", Locale.getDefault()).apply {
       this.timeZone = timeZone
     }.format(Date(timestamp))
-
-  private fun formatHijriDate(timestamp: Long, timeZone: TimeZone): String {
-    val calendar = IslamicCalendar().apply {
-      this.timeZone = android.icu.util.TimeZone.getTimeZone(timeZone.id)
-      timeInMillis = timestamp
-    }
-    return IcuSimpleDateFormat("d MMMM", Locale.getDefault()).apply {
-      this.calendar = calendar
-    }.format(Date(timestamp))
-  }
 
   private fun startUiAnimations() {
     val emblemCircle = findViewById<View>(R.id.alarm_emblem_circle)

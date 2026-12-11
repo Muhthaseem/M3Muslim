@@ -19,6 +19,7 @@ export type PrayerWidgetPrayer = {
 export type PrayerWidgetData = {
   locationLabel: string;
   timeZoneId: string;
+  weatherLocation?: Position;
   days: Array<{
     dateKey: string;
     sunsetAt?: number;
@@ -86,6 +87,10 @@ export function buildPrayerWidgetData(
     locationLabel: position?.placeName?.trim()
       || (position ? `${position.latitude.toFixed(2)}, ${position.longitude.toFixed(2)}` : 'Set your location'),
     timeZoneId: position?.timeZoneId ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    weatherLocation: position && {
+      latitude: Number(position.latitude.toFixed(2)),
+      longitude: Number(position.longitude.toFixed(2)),
+    },
     days,
     upcoming,
   };

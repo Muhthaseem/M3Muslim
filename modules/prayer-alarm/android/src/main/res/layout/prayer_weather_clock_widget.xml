@@ -1,0 +1,77 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
+  android:background="@drawable/prayer_widget_background" android:orientation="vertical"
+  android:paddingHorizontal="12dp" android:paddingVertical="8dp">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal" android:gravity="center_vertical">
+    <TextView android:id="@id/widget_date" android:layout_width="wrap_content" android:layout_height="wrap_content"
+      android:includeFontPadding="false" android:maxLines="1" android:text="Nov 15"
+      android:textSize="11sp" android:textStyle="bold" android:textColor="@color/prayer_widget_gold" />
+    <ImageView android:layout_width="12dp" android:layout_height="12dp" android:layout_marginHorizontal="5dp"
+      android:src="@drawable/ic_prayer_widget_moon" android:importantForAccessibility="no" />
+    <TextView android:id="@id/widget_hijri" android:layout_width="0dp" android:layout_height="wrap_content"
+      android:layout_weight="3" android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end"
+      android:text="5 Jum II 1448" android:textSize="11sp" android:textColor="@color/prayer_widget_gold" />
+    <ImageView android:layout_width="12dp" android:layout_height="12dp" android:layout_marginStart="5dp"
+      android:src="@drawable/ic_prayer_widget_location" android:importantForAccessibility="no" />
+    <TextView android:id="@id/widget_location" android:layout_width="0dp" android:layout_height="wrap_content"
+      android:layout_weight="2" android:layout_marginStart="3dp" android:includeFontPadding="false"
+      android:maxLines="1" android:ellipsize="end" android:gravity="end"
+      android:text="Colombo" android:textSize="11sp" android:textColor="@color/prayer_widget_secondary" />
+  </LinearLayout>
+
+  <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+    android:baselineAligned="false" android:orientation="horizontal" android:gravity="center_vertical">
+    <TextClock android:id="@id/widget_live_clock" android:layout_width="0dp" android:layout_weight="3"
+      android:layout_height="match_parent" android:gravity="start|center_vertical"
+      android:format12Hour="HH:mm" android:format24Hour="HH:mm" android:includeFontPadding="false" android:maxLines="1"
+      android:textSize="40sp" android:textStyle="bold" android:fontFamily="sans-serif"
+      android:autoSizeTextType="uniform" android:autoSizeMinTextSize="24sp" android:autoSizeMaxTextSize="54sp"
+      android:autoSizeStepGranularity="1sp" android:textColor="@color/prayer_widget_text" />
+    <LinearLayout android:layout_width="0dp" android:layout_weight="2" android:layout_height="match_parent"
+      android:gravity="end|center_vertical" android:orientation="vertical">
+      <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:id="@+id/widget_weather_icon" android:layout_width="wrap_content"
+          android:layout_height="wrap_content" android:layout_marginEnd="5dp"
+          android:includeFontPadding="false" android:text="🌧️" android:textSize="21sp"
+          android:textColor="@color/prayer_widget_mint" />
+        <TextView android:id="@+id/widget_temperature" android:layout_width="wrap_content"
+          android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1"
+          android:text="29°C" android:textSize="17sp" android:textStyle="bold" android:textColor="@color/prayer_widget_text" />
+      </LinearLayout>
+      <TextView android:id="@+id/widget_weather_source" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="4dp" android:includeFontPadding="false"
+        android:ellipsize="end" android:maxLines="1" android:gravity="end" android:text="Open-Meteo"
+        android:textSize="9sp" android:textColor="@color/prayer_widget_secondary" />
+    </LinearLayout>
+  </LinearLayout>
+
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:layout_marginTop="4dp" android:orientation="horizontal" android:baselineAligned="false">
+    <LinearLayout style="@style/PrayerCountdownCell">
+      <TextView android:id="@id/fajr_label" style="@style/PrayerCountdownLabel" android:text="FJR" />
+      <TextView android:id="@id/fajr_time" style="@style/PrayerCountdownTime" android:text="5:38" />
+    </LinearLayout>
+    <LinearLayout style="@style/PrayerCountdownCell">
+      <TextView android:id="@id/sunrise_label" style="@style/PrayerCountdownLabel" android:text="SHK" />
+      <TextView android:id="@id/sunrise_time" style="@style/PrayerCountdownTime" android:text="6:59" />
+    </LinearLayout>
+    <LinearLayout style="@style/PrayerCountdownCell">
+      <TextView android:id="@id/dhuhr_label" style="@style/PrayerCountdownLabel" android:text="DHR" />
+      <TextView android:id="@id/dhuhr_time" style="@style/PrayerCountdownTime" android:text="12:59" />
+    </LinearLayout>
+    <LinearLayout style="@style/PrayerCountdownCell">
+      <TextView android:id="@id/asr_label" style="@style/PrayerCountdownLabel" android:text="ASR" />
+      <TextView android:id="@id/asr_time" style="@style/PrayerCountdownTime" android:text="4:21" />
+    </LinearLayout>
+    <LinearLayout style="@style/PrayerCountdownCell">
+      <TextView android:id="@id/maghrib_label" style="@style/PrayerCountdownLabel" android:text="MGB" />
+      <TextView android:id="@id/maghrib_time" style="@style/PrayerCountdownTime" android:text="6:58" />
+    </LinearLayout>
+    <LinearLayout style="@style/PrayerCountdownCell">
+      <TextView android:id="@id/isha_label" style="@style/PrayerCountdownLabel" android:text="ISH" />
+      <TextView android:id="@id/isha_time" style="@style/PrayerCountdownTime" android:text="8:10" />
+    </LinearLayout>
+  </LinearLayout>
+</LinearLayout>

@@ -8,6 +8,9 @@ type PrayerAlarmNativeModule = {
   updatePrayerWidget: (data: string) => Promise<void>;
   requestWidgetPin: (automatic: boolean) => boolean;
   requestPrayerCountdownWidgetPin: (automatic: boolean) => boolean;
+  requestPrayerLiveClockWidgetPin?: () => boolean;
+  requestPrayerWeatherWidgetPin?: () => boolean;
+  formatHijriDate?: (timestamp: number, zoneId: string) => string;
   canUseFullScreenIntent?: () => boolean;
   requestFullScreenIntentAccess?: () => boolean;
   canOpenAlarmOverApps?: () => boolean;
@@ -41,6 +44,35 @@ export function requestPrayerWidgetPin(automatic = true) {
 
 export function requestPrayerCountdownWidgetPin(automatic = false) {
   return nativeModule?.requestPrayerCountdownWidgetPin(automatic) ?? false;
+}
+
+export function requestPrayerLiveClockWidgetPin() {
+  return nativeModule?.requestPrayerLiveClockWidgetPin?.() ?? false;
+}
+
+export function requestPrayerWeatherWidgetPin() {
+  return nativeModule?.requestPrayerWeatherWidgetPin?.() ?? false;
+}
+
+export function formatPrayerHijriDate(date: Date, timeZone?: string) {
+  const nativeDate = nativeModule?.formatHijriDate?.(date.getTime(), timeZone ?? '');
+  if (nativeDate && /^\d+ [A-Za-z].* \d+ AH$/u.test(nativeDate)) return nativeDate;
+  const parts = new Intl.DateTimeFormat('en', {
+    calendar: 'islamic',
+    year: 'numeric',
+    day: 'numeric',
+    month: 'numeric',
+    timeZone,
+  }).formatToParts(date);
+  const day = parts.find((part) => part.type === 'day')?.value;
+  const year = parts.find((part) => part.type === 'year')?.value;
+  const month = Number(parts.find((part) => part.type === 'month')?.value);
+  const months = [
+    'Muharram', 'Safar', 'Rabi al-Awwal', 'Rabi al-Thani',
+    'Jumada al-Ula', 'Jumada al-Akhirah', 'Rajab', 'Shaban',
+    'Ramadan', 'Shawwal', 'Dhul Qadah', 'Dhul Hijjah',
+  ];
+  return day && year && months[month - 1] ? `${day} ${months[month - 1]} ${year} AH` : '';
 }
 
 export function canUseFullScreenIntent() {

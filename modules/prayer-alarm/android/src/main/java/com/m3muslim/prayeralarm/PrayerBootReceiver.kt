@@ -19,6 +19,7 @@ class PrayerBootReceiver : BroadcastReceiver() {
       PrayerTimesWidgetProvider.updateAll(context)
       PrayerClockWeatherWidgetProvider.scheduleRefresh(context)
       PrayerClockWeatherWidgetProvider.updateAll(context)
+      PrayerWeatherWidgetProvider.updateAll(context)
     }
   }
 }

@@ -36,7 +36,8 @@
       android:layout_marginStart="4dp"
       android:layout_weight="1"
       android:singleLine="true"
-      android:text="5 Jum. II"
+      android:text="5 Jum II 1448"
+
       android:textColor="@color/prayer_widget_gold"
       android:textSize="12sp"
       android:textStyle="bold" />

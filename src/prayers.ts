@@ -1,7 +1,10 @@
 import { CalculationMethod, Coordinates, HighLatitudeRule, Madhab, PrayerTimes, Qibla } from 'adhan';
 import type { PrayerKey } from './azan';
+import { acjuPrayerMinutes, acjuZone } from './acju';
 
-export type Position = { latitude: number; longitude: number };
+export type Position = {
+  latitude: number; longitude: number; countryCode?: string; country?: string; placeName?: string; area?: string;
+};
 
 export const calculationMethodOptions = [
   { id: 'MuslimWorldLeague', label: 'Muslim World League' },
@@ -16,6 +19,7 @@ export const calculationMethodOptions = [
   { id: 'Singapore', label: 'Singapore' },
   { id: 'Tehran', label: 'Tehran' },
   { id: 'Turkey', label: 'Turkey' },
+  { id: 'ACJU', label: 'ACJU (Sri Lanka)' },
 ] as const;
 
 export type CalculationMethodId = (typeof calculationMethodOptions)[number]['id'];
@@ -32,7 +36,7 @@ export const defaultPrayerCalculationSettings: PrayerCalculationSettings = {
   adjustments: { Fajr: 0, Dhuhr: 0, Asr: 0, Maghrib: 0, Isha: 0 },
 };
 
-const calculationMethods: Record<CalculationMethodId, () => ReturnType<typeof CalculationMethod.MuslimWorldLeague>> = {
+const calculationMethods: Record<Exclude<CalculationMethodId, 'ACJU'>, () => ReturnType<typeof CalculationMethod.MuslimWorldLeague>> = {
   MuslimWorldLeague: CalculationMethod.MuslimWorldLeague,
   Egyptian: CalculationMethod.Egyptian,
   Karachi: CalculationMethod.Karachi,
@@ -47,13 +51,37 @@ const calculationMethods: Record<CalculationMethodId, () => ReturnType<typeof Ca
   Turkey: CalculationMethod.Turkey,
 };
 
+export function calculationMethodsForLocation(position?: Position) {
+  return calculationMethodOptions.filter(({ id }) => id !== 'ACJU' || acjuZone(position) !== undefined);
+}
+
 export function dailyPrayerSchedule(
   position: Position & { timeZoneId?: string },
   date: Date,
   settings: PrayerCalculationSettings = defaultPrayerCalculationSettings,
 ) {
+  if (settings.calculationMethod === 'ACJU') {
+    const minutes = acjuPrayerMinutes(position, date);
+    if (minutes) {
+      // The ACJU tables are in Sri Lanka standard time (UTC+05:30).
+      const at = (time: number) => new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), 0, time - 330));
+      const [fajr, sunrise, dhuhr, standardAsr, hanafiAsr, maghrib, isha] = minutes;
+      return {
+        prayers: [
+          { name: 'Fajr', time: at(fajr + settings.adjustments.Fajr), hasAzan: true },
+          { name: 'Sunrise', time: at(sunrise), hasAzan: false },
+          { name: 'Dhuhr', time: at(dhuhr + settings.adjustments.Dhuhr), hasAzan: true },
+          { name: 'Asr', time: at((settings.asrMethod === 'hanafi' ? hanafiAsr : standardAsr) + settings.adjustments.Asr), hasAzan: true },
+          { name: 'Maghrib', time: at(maghrib + settings.adjustments.Maghrib), hasAzan: true },
+          { name: 'Isha', time: at(isha + settings.adjustments.Isha), hasAzan: true },
+        ],
+        sunset: at(maghrib),
+      };
+    }
+  }
   const coordinates = new Coordinates(position.latitude, position.longitude);
-  const parameters = calculationMethods[settings.calculationMethod]();
+  const method = settings.calculationMethod === 'ACJU' ? 'MuslimWorldLeague' : settings.calculationMethod;
+  const parameters = calculationMethods[method]();
   parameters.highLatitudeRule = HighLatitudeRule.recommended(coordinates);
   parameters.madhab = settings.asrMethod === 'hanafi' ? Madhab.Hanafi : Madhab.Shafi;
   parameters.adjustments.fajr += settings.adjustments.Fajr;

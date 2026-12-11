@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.Settings
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.util.TimeZone
 
 class PrayerAlarmModule : Module() {
   private val context
@@ -33,6 +34,19 @@ class PrayerAlarmModule : Module() {
 
     Function("requestPrayerCountdownWidgetPin") { automatic: Boolean ->
       PrayerClockWeatherWidgetProvider.requestPin(context, automatic)
+    }
+
+    Function("requestPrayerLiveClockWidgetPin") {
+      PrayerLiveClockWidgetProvider.requestPin(context)
+    }
+
+    Function("requestPrayerWeatherWidgetPin") {
+      PrayerWeatherWidgetProvider.requestPin(context)
+    }
+
+    Function("formatHijriDate") { timestamp: Double, zoneId: String ->
+      val zone = if (zoneId.isEmpty()) TimeZone.getDefault() else TimeZone.getTimeZone(zoneId)
+      HijriDateFormat.format(timestamp.toLong(), zone)
     }
 
     Function("canUseFullScreenIntent") {

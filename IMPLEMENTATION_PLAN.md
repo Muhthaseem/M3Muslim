@@ -2,9 +2,9 @@
 
 ## Release scope
 
-Ship Android first with three main tabs and a Settings entry. Prayers shows today's five prayer starts, sunrise, the next prayer's time, and a live countdown. Prayer reminders and Azan alerts appear only at their scheduled times; do not keep an ongoing countdown notification. The in-app countdown and home-screen widget remain available. The Quran reader remains pending and is excluded from the current implementation work. Directions uses the current device location and heading to point toward the Kaaba and shows the true-north bearing. Follow with iOS using local notifications and an optional Live Activity.
+Ship Android first with three main tabs and a Settings entry. Prayers shows today's five prayer starts, sunrise, the next prayer's time, and a live countdown. Prayer reminders and Azan alerts appear at their scheduled times. The in-app countdown and home-screen widgets remain available. The Quran milestone replaces the existing placeholder with Read, Learn, and My Progress. Directions uses the current device location and heading to point toward the Kaaba and shows the true-north bearing. Follow with iOS using local notifications and an optional Live Activity.
 
-The app works offline after location setup and after the selected Quran translation is installed. It requires no account or server for calculations, reading, or local reminders. English is the initial interface and translation language assumption. Keep the data model ready for additional approved editions, including Tamil and Sinhala if desired.
+Prayer calculations and reminders work offline after location setup. Quran reading works offline once the required content is installed. Streaming and updates need an internet connection. Reading, bookmarks, and learning progress require no user account. Keep the interface and transliteration guide in English for the first release, with English and Tamil as the first translation targets and Sinhala as the next target. Actual edition availability depends on source rights and review.
 
 ## 1. Location and onboarding
 
@@ -38,16 +38,70 @@ The app works offline after location setup and after the selected Quran translat
 
 [Android exact alarms](https://developer.android.com/develop/background-work/services/alarms), [Android notifications](https://developer.android.com/develop/ui/views/notifications)
 
-## 4. Quran library and reader
+## 4. Quran library, recitation, and learning
 
-1. Select a verified Arabic edition, such as Tanzil Uthmani, and confirm its use and attribution terms. Select an English translation whose rights explicitly allow the intended offline distribution. Record the edition, translator, provenance, version, license, and checksum. Apply the same approval process to later translations.
-2. Build an importer that validates canonical keys `surah:ayah`, 114 surahs, expected per-surah verse counts for the edition, order, duplicate keys, and translation coverage. Preserve Arabic text verbatim and follow the source edition's Basmala and verse-numbering conventions. Keep Arabic and translations in separately versioned packages.
-3. Bundle the validated Arabic edition and initial approved translation as indexed offline data. List all surahs in canonical order with Arabic name, transliterated name, and number. Search names and chapter numbers. Open a virtualized ayah list with right-to-left Arabic, legible line heights, adjustable text size, and translation edition attribution. Save the last read verse and bookmarks locally.
-4. Verify the reader against the source around surah boundaries, including Al-Fatihah, At-Tawbah, and An-Naml. Include an accessible empty state for a missing or failed translation download. Validate replacement packs before switching the active edition.
+### 4.1. Navigation and screen design
 
-**Acceptance** — All 114 surahs open offline and every ayah displays the matching translation for the chosen edition. Long surahs scroll smoothly, bookmarks survive restart, and the source and translation credits are accessible from the reader.
+- Replace the Quran placeholder in `App.tsx` with a dedicated feature under `src/quran/`. Keep the main app tabs. Give Quran its own navigation for the library, reader, bookmarks, display preferences, and lessons. Handle Android Back so it returns from an open reader or lesson to the relevant Quran tab and restores its scroll position.
+- **Read** follows the reference hierarchy with a Quran header, search and bookmark actions, and tabs for Read, Learn, and My Progress. List all 114 surahs in canonical order. Each row shows the surah number, Arabic name, transliterated name, and a title meaning when available, with the meaning's language clearly identified. Search by number, Arabic name, transliterated aliases, and title meaning. Start with surah view. Add Juz as an alternate index when verified boundaries are available and jump into the same reader.
+- **Reader** opens one surah in a focused screen. Keep Back, a surah selector, source information, and display settings at the top. Use an original M3 Muslim chapter heading and preserve the references' reading order and generous spacing. Keep the existing green theme and support a warm reading surface in light mode and a high-contrast dark surface. Use original card styling and licensed fonts.
+- **Player** docks above the bottom safe area. Show the reciter, current ayah, play/pause, previous/next ayah, speed, and a seek control. Give the reading list bottom padding equal to the dock so the final ayah and translation remain reachable.
 
-[Tanzil Arabic text license](https://tanzil.net/docs/Text_License)
+### 4.2. Verified text and language editions
+
+1. Start with one specified reading and script, proposed as Ḥafṣ ʿan ʿĀṣim in Uthmani script. Use an approved verified edition, such as Tanzil Uthmani, with its copyright notice and source link. Store exact source text and diacritics. Derive separate search keys and highlight spans without rewriting the display text. Check Basmala and ayah-number conventions for the selected edition.
+2. Display the Quran **one ayah at a time**, including ayah number, Arabic in right-to-left reading direction, a separate Latin-script pronunciation guide, and the selected translation. Keep the Arabic ayah together while allowing natural line wrapping. Use nested text spans for word highlighting and verify shaping, ligatures, diacritics, and punctuation on Android and iOS.
+3. Use reviewed transliteration with a consistent convention for long vowels, doubled consonants, and sounds that have no direct English equivalent. Provide an optional short guide to its symbols. A qualified reviewer checks the transliteration against the edition and records any notes about stopping versus reading continuously. The reference recording remains the pronunciation model.
+4. Provide a translation picker by language and edition, with the translator visible. Start with English and Tamil after rights and completeness checks. Add Sinhala through the same pipeline. Switch languages without changing the active ayah, Arabic text, playback position, or bookmark. Allow independent toggles for transliteration and translation and separate text sizes for Arabic and reading aids.
+5. Keep an edition manifest containing the source, translator or reviewer, edition revision, file checksum, credits, and rights for bundled, streamed, or offline use. Confirm these rights separately for Arabic, each translation, transliteration, font, recitation, and lesson clip. Make credits reachable from the reader and Learn.
+
+[Tanzil Arabic text license](https://tanzil.net/docs/Text_License) · [Quran Foundation font guidance](https://api-docs.quran.com/docs/tutorials/fonts/font-rendering/)
+
+### 4.3. Data model and delivery
+
+| Record | Identity and required fields |
+| --- | --- |
+| Surah | Canonical number, Arabic name, transliterated name, search aliases, verse count, and localized title meanings |
+| Ayah | Stable `surah:ayah` key, edition and text revision, verbatim Arabic, and ordered word ranges into the display text |
+| Language edition | Resource identifier, language tag, translator or transliteration reviewer, revision, credits, and content keyed by ayah |
+| Recording and timing | Reciter, reading, recording ID and revision, chapter, audio URI, duration, and ayah and word intervals in milliseconds |
+| Lesson | Stable letter or lesson ID, Arabic glyph and forms, English guide, examples, reviewed audio assets, and attribution |
+| Progress | Last read ayah, last listened ayah and offset, bookmarked ayah IDs, and completed lessons |
+
+- Validate imports for all 114 chapters, canonical ordering, edition-specific ayah counts, duplicate keys, text integrity, full translation coverage, and valid word spans. Preserve stable keys across content upgrades. Check that each displayed text token maps to the expected recording token. Reject mismatched timing editions and verify content hashes before installing an update.
+- Use a local indexed content store that retrieves chapter and ayah ranges on demand. Keep user preferences, bookmarks, and progress in a separate versioned store so a content update leaves the reading position intact. Install downloads through staging and validate them before switching the active version. Keep the previous valid version usable if installation fails.
+- Bundle independently approved resources where their terms permit it. If using Quran Foundation content for offline text or timing, use its Content Sync process and apply corrections on the required cadence when online. Use a server-side integration for provider credentials. Stream directly from approved audio hosts and offer user-initiated audio downloads in private storage when permitted. Track revisions and remove or replace unavailable downloads as required by the provider.
+- Offer download, retry, and delete actions for translation and audio packs, with size and storage status. Offline, open installed text immediately and explain when a translation or recording has yet to be downloaded. Preserve existing readable content when an update is interrupted.
+
+[Quran Foundation developer terms](https://api-docs.quran.com/legal/developer-terms/) · [Content Sync setup](https://api-docs.quran.com/docs/tutorials/content-sync/getting-started/) · [Server-side API authentication](https://api-docs.quran.com/docs/quickstart/)
+
+### 4.4. Recitation and word highlighting
+
+1. Prototype Al-Fatihah and a multi-line passage from Al-Baqarah using one human reciter with a verified matching reading and word-level timings on the **same audio file**. Evaluate the reciter shown in the reference if that recording has full aligned coverage. Select the first release reciter based on chapter coverage, alignment quality, source rights, and review.
+2. Reuse the app's Expo Audio dependency for stream and local-file playback. Isolate Quran playback from the Azan preview player. Handle interruption by scheduled Azan, calls, headphones disconnecting, and backgrounding. For the first release, pause reading audio when leaving the reader or backgrounding the app. Require the user to resume after an interruption. Play alphabet clips one at a time using the same media coordination.
+3. Normalize provider timestamps to the loaded file's time origin and store them in milliseconds. Use the native player position as the playback clock. Convert seconds to milliseconds, find the active ayah and word through indexed interval lookup, and update only the rows that changed. Start with an audio status interval around 100 ms and tune it on devices. Playback rate changes must use the new player position directly.
+4. Validate segment boundaries, timing coverage, indexes, sequence, repeated passages, pauses, and file duration. Tie each interval to the matched ayah and word ID. Recalculate immediately after seeking, play/pause, or switching ayahs. Discard stale updates when changing the loaded recording. During silence leave no word highlighted. Where only reliable ayah timings exist, show ayah highlighting and make the limited mode clear. Where timing is missing entirely, keep playback available where the recording is approved.
+5. Use a high-contrast highlight that preserves the Arabic glyphs and diacritics. Keep the playing ayah visible when follow mode is on. If the user scrolls away, pause auto-follow and show a control to return to the current ayah. Let a user start playback from any ayah and optionally repeat that ayah for practice. Screen readers should describe player controls and ayah references without announcing every word change.
+
+[Quran Foundation chapter audio and word segment schema](https://api-docs.quran.com/docs/content_apis_versioned/4.0.0/chapter-reciter-audio-file/) · [Expo Audio playback status](https://docs.expo.dev/versions/v58.0.0/sdk/audio/)
+
+### 4.5. Learn and My Progress
+
+- **Learn** lists the 28 common Arabic alphabet letters in order. Include separate lessons for hamzah, tāʾ marbūṭah, and other reading forms where relevant. Each letter lesson shows the isolated glyph, name, English pronunciation guidance, mouth or tongue placement where useful, and its initial, medial, and final forms where applicable. Include contrasting sounds and introduce the short vowels after the alphabet.
+- Provide qualified-speaker recordings for each letter's name, its sound in a context that can actually be pronounced, and reviewed example syllables. Give each clip its own Play and Replay control. Use approved recordings with consistent loudness and clearly label the difference between a letter name and its sound. Include the complete alphabet set offline when the recording rights permit.
+- **My Progress** opens the last read or last listened ayah, lists bookmarks, and shows completed letter lessons. Mark lessons complete by an explicit action. If the reading-minute goal from the reference is included, count active reading or listening without counting time twice. Keep progress on-device and allow users to reset it.
+
+### 4.6. Implementation order and release checks
+
+| Stage | Deliverable | Exit criterion |
+| --- | --- | --- |
+| 1. Source proof | Edition manifest, importer fixtures, one approved timed recording pair, and reviewed sample letter clips | Al-Fatihah and an Al-Baqarah passage render correctly and highlight the audible words in a phone prototype |
+| 2. Read | Full surah list, search, reader, bookmarks, and settings | All 114 surahs open offline after installation. English and Tamil editions pass coverage checks before inclusion. Test changing edition mid-ayah and reopening the app |
+| 3. Listen | Full recitation catalogue for the selected reciter, player dock, synchronized follow mode, and audio downloads where allowed | Verify segment coverage for every chapter. Test pause/resume, seek, speed changes, interruptions, offline downloads, and audio or timing failures |
+| 4. Learn and progress | Complete alphabet lessons, playable recordings, saved progress, and credits | A qualified Arabic pronunciation reviewer approves all lessons. Every letter plays, and saved ayahs and lesson completions survive restart |
+| 5. Release | Content approval, accessibility and device checks, and provider terms verification | Test narrow screens, large text, TalkBack and VoiceOver, slow connections, low storage, recoverable downloads, and long surahs. Verify the release against the content manifest |
+
+**Acceptance** — All 114 surahs show verified Arabic ayah by ayah, with reviewed English transliteration and selectable licensed translations. The primary reciter has validated word highlighting that follows the recording across all chapters. Compare visible highlight changes against the spoken audio on physical Android and iOS devices at normal and changed playback speeds, including when playback starts mid-surah. Sample Al-Fatihah for numbering, Al-Baqarah for long text and scrolling, At-Tawbah for opening Basmala handling, and An-Naml for in-ayah Basmala handling. Learn offers every alphabet letter with playable, reviewed pronunciation and My Progress reliably restores saved activity.
 
 ## 5. Directions and Qibla compass
 
@@ -72,7 +126,7 @@ The app works offline after location setup and after the selected Quran translat
 | --- | --- | --- |
 | Starter | Expo project, three tabs, foreground GPS, daily calculation and Qibla preview | Type-check and bundle successfully. Confirm GPS and compass on hardware. |
 | Prayer beta | Saved settings, zone resolution, method controls, exact alerts, and widget | Pass Android lifecycle and alarm tests across at least two device manufacturers. |
-| Quran beta | Approved editions, import validation, offline reader, and bookmarks | Verify all surahs and translations, plus Arabic layout and screen-reader order. |
+| Quran beta | Validated Arabic and translations, offline reader, aligned recitation, alphabet lessons, and progress | Pass the reader, word-highlighting, pronunciation, offline, and accessibility checks in section 4. |
 | Android release | Integrate, review privacy and content credits, verify battery and accessibility, run closed testing | Pass offline, large text, TalkBack, denial, reboot, and travel scenarios. Review store disclosures and ship the signed build. |
 | iOS release | Local alerts, Live Activity, and device testing | Verify VoiceOver, notifications, and Live Activity across supported versions. Review App Store disclosures and ship the signed build. |
 

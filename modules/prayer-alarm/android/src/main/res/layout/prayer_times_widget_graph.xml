@@ -10,7 +10,8 @@
       android:text="Dec 10" android:textSize="11sp" android:textColor="@color/prayer_widget_text" android:layout_width="wrap_content" />
     <TextView android:id="@+id/widget_hijri"  android:layout_height="wrap_content"
       android:includeFontPadding="false" android:singleLine="true" android:ellipsize="end"
-      android:text="20 Jum. II" android:textSize="11sp" android:textColor="@color/prayer_widget_gold" android:layout_width="wrap_content" android:layout_marginStart="7dp" />
+      android:text="5 Jum II 1448" android:textSize="11sp"
+      android:textColor="@color/prayer_widget_gold" android:layout_width="wrap_content" android:layout_marginStart="7dp" />
     <TextView android:id="@+id/widget_location"  android:layout_height="wrap_content"
       android:includeFontPadding="false" android:singleLine="true" android:ellipsize="end"
       android:text="Colombo" android:textSize="11sp" android:textColor="@color/prayer_widget_secondary" android:layout_width="0dp" android:layout_weight="1" android:gravity="end" android:layout_marginStart="8dp" />
