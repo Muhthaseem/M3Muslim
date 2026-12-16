@@ -15,7 +15,11 @@ MONTHS = {name.lower(): month for month, name in enumerate(calendar.month_abbr) 
 
 
 def download(url):
-    return subprocess.check_output(["curl", "-fsSL", "--retry", "2", "--max-time", "45", url])
+    return subprocess.check_output([
+        "curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+        "--max-redirs", "4", "--max-filesize", "5000000",
+        "--retry", "2", "--retry-max-time", "45", "--max-time", "25", url,
+    ], timeout=55)
 
 
 def parse_pdf(url, use_cache=True):
@@ -25,7 +29,7 @@ def parse_pdf(url, use_cache=True):
     pdf = cache / name
     if not use_cache or not pdf.exists():
         pdf.write_bytes(download(url))
-    text = subprocess.check_output(["pdftotext", "-layout", str(pdf), "-"]).decode("utf-8")
+    text = subprocess.check_output(["pdftotext", "-layout", str(pdf), "-"], timeout=20).decode("utf-8")
     ramadan = re.fullmatch(r"[A-Za-z]+-Ramadaan-\d+_\d+_(\d+)\.pdf", name, re.I)
     if ramadan:
         zone = int(ramadan[1])
@@ -67,6 +71,8 @@ def main():
     args = parser.parse_args()
     html = args.index.read_text(encoding="utf-8") if args.index else download(INDEX_URL).decode("utf-8")
     urls = sorted(set(re.findall(r'https://www\.acju\.lk/wp-content/uploads/[^" <>]+?\.pdf', html)))
+    if len(urls) > 220:
+        raise ValueError("ACJU timetable index exceeds the download limit")
     annual, ramadan = {}, {}
     errors = []
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -74,7 +80,7 @@ def main():
         for future, url in jobs.items():
             try:
                 zone, is_ramadan, rows = future.result()
-            except (ValueError, subprocess.CalledProcessError, TypeError) as error:
+            except (ValueError, subprocess.SubprocessError, TypeError) as error:
                 errors.append(f"{url}: {error}")
                 continue
             table = (ramadan if is_ramadan else annual).setdefault(str(zone), {})
