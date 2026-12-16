@@ -18,18 +18,18 @@ def download(url):
     return subprocess.check_output(["curl", "-fsSL", "--retry", "2", "--max-time", "45", url])
 
 
-def parse_pdf(url):
+def parse_pdf(url, use_cache=True):
     name = url.rsplit("/", 1)[1]
     cache = ROOT / ".expo" / "acju-downloads"
     cache.mkdir(parents=True, exist_ok=True)
     pdf = cache / name
-    if not pdf.exists():
+    if not use_cache or not pdf.exists():
         pdf.write_bytes(download(url))
     text = subprocess.check_output(["pdftotext", "-layout", str(pdf), "-"]).decode("utf-8")
-    ramadan = re.fullmatch(r"February-Ramadaan-\d+_\d+_(\d+)\.pdf", name, re.I)
+    ramadan = re.fullmatch(r"[A-Za-z]+-Ramadaan-\d+_\d+_(\d+)\.pdf", name, re.I)
     if ramadan:
         zone = int(ramadan[1])
-        year = int(re.search(r"(?:FEBRUARY\s*-\s*MARCH)\s+(20\d{2})", text, re.I)[1])
+        year = int(re.search(r"\b[A-Z]+\s*-\s*[A-Z]+\s+(20\d{2})", text, re.I)[1])
     else:
         zone = int(name.split(".", 1)[0])
         year = None
@@ -63,13 +63,14 @@ def parse_pdf(url):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--index", type=Path, help="Use a saved copy of the ACJU timetable index")
+    parser.add_argument("--output", type=Path, default=ROOT / "src" / "acju" / "timetables.json")
     args = parser.parse_args()
     html = args.index.read_text(encoding="utf-8") if args.index else download(INDEX_URL).decode("utf-8")
     urls = sorted(set(re.findall(r'https://www\.acju\.lk/wp-content/uploads/[^" <>]+?\.pdf', html)))
     annual, ramadan = {}, {}
     errors = []
     with ThreadPoolExecutor(max_workers=8) as pool:
-        jobs = {pool.submit(parse_pdf, url): url for url in urls}
+        jobs = {pool.submit(parse_pdf, url, args.index is not None): url for url in urls}
         for future, url in jobs.items():
             try:
                 zone, is_ramadan, rows = future.result()
@@ -88,13 +89,19 @@ def main():
     expected = {
         f"{month:02}-{day:02}"
         for month in range(1, 13)
-        for day in range(1, calendar.monthrange(2025, month)[1] + 1)
+        for day in range(1, calendar.monthrange(2024, month)[1] + 1)
     }
     for zone, rows in annual.items():
-        if not expected <= rows.keys():
-            raise ValueError(f"Zone {zone} is missing dates: {sorted(expected - rows.keys())}")
-    dest = ROOT / "src" / "acju" / "timetables.json"
-    dest.write_text(json.dumps({"annual": annual, "ramadan": ramadan}, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8")
+        if rows.keys() != expected:
+            raise ValueError(f"Zone {zone} has incomplete or invalid annual dates")
+    if ramadan and (ramadan.keys() != annual.keys() or any(rows.keys() != ramadan["1"].keys() for rows in ramadan.values())):
+        raise ValueError("Expected the same dated Ramadan rows in all 13 ACJU zones")
+    for rows in ramadan.values():
+        for date in rows:
+            year, month, day = map(int, date.split("-"))
+            if not 1 <= day <= calendar.monthrange(year, month)[1]:
+                raise ValueError(f"Invalid Ramadan date {date}")
+    args.output.write_text(json.dumps({"annual": annual, "ramadan": ramadan}, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8")
     print(f"Imported {sum(map(len, annual.values()))} annual and {sum(map(len, ramadan.values()))} Ramadan rows.")
 
 

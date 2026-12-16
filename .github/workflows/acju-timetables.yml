@@ -1,0 +1,44 @@
+name: Publish ACJU timetables
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/acju-timetables.yml'
+      - 'scripts/import-acju-timetables.py'
+  schedule:
+    - cron: '27 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: acju-timetable-feed
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PDF tools
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: Read and validate ACJU timetables
+        run: python3 scripts/import-acju-timetables.py --output "$RUNNER_TEMP/timetables.json"
+      - name: Publish changed data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          feed="$RUNNER_TEMP/timetables.json"
+          if gh release view acju-timetables >/dev/null 2>&1; then
+            mkdir -p "$RUNNER_TEMP/previous"
+            if gh release download acju-timetables --pattern timetables.json --dir "$RUNNER_TEMP/previous" &&
+                cmp -s "$feed" "$RUNNER_TEMP/previous/timetables.json"; then
+              exit 0
+            fi
+            gh release upload acju-timetables "$feed" --clobber
+          else
+            gh release create acju-timetables "$feed" --prerelease --title "ACJU timetable data" \
+              --notes "Machine-readable prayer times from https://www.acju.lk/prayer-times/."
+          fi
