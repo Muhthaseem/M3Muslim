@@ -1,0 +1,40 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/widget_schedule_row"
+  android:layout_width="match_parent"
+  android:layout_height="0dp"
+  android:layout_weight="1"
+  android:gravity="center_vertical"
+  android:orientation="horizontal"
+  android:paddingHorizontal="3dp">
+
+  <TextView
+    android:id="@+id/widget_schedule_name"
+    android:layout_width="0dp"
+    android:layout_height="match_parent"
+    android:layout_weight="1"
+    android:gravity="center_vertical|start"
+    android:includeFontPadding="false"
+    android:maxLines="1"
+    android:autoSizeTextType="uniform"
+    android:autoSizeMinTextSize="9sp"
+    android:autoSizeMaxTextSize="16sp"
+    android:autoSizeStepGranularity="1sp"
+    android:textColor="@color/prayer_widget_secondary"
+    android:fontFamily="sans-serif-medium" />
+
+  <TextView
+    android:id="@+id/widget_schedule_time"
+    android:layout_width="0dp"
+    android:layout_height="match_parent"
+    android:layout_weight="1.16"
+    android:gravity="center_vertical|end"
+    android:includeFontPadding="false"
+    android:maxLines="1"
+    android:autoSizeTextType="uniform"
+    android:autoSizeMinTextSize="9sp"
+    android:autoSizeMaxTextSize="17sp"
+    android:autoSizeStepGranularity="1sp"
+    android:fontFeatureSettings="tnum"
+    android:textColor="@color/prayer_widget_text"
+    android:textStyle="bold" />
+</LinearLayout>

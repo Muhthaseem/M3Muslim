@@ -28,8 +28,14 @@ internal object AlarmNotifications {
     manager.createNotificationChannel(channel(AZAN_PLAYBACK_CHANNEL, "Azan alarm", NotificationManager.IMPORTANCE_HIGH))
   }
 
-  fun showReminder(context: Context, notificationId: Int, title: String, body: String) {
+  fun showReminder(context: Context, notificationId: Int, title: String, body: String): Boolean {
     createChannels(context)
+    val manager = manager(context)
+    if (!manager.areNotificationsEnabled()) return false
+    val channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      manager.getNotificationChannel(PRAYER_REMINDERS_CHANNEL)
+    } else null
+    if (channel?.importance == NotificationManager.IMPORTANCE_NONE) return false
     val notification = NotificationCompat.Builder(context, PRAYER_REMINDERS_CHANNEL)
       .setSmallIcon(R.drawable.ic_notification_app)
       .setColor(APP_ICON_ACCENT_COLOR)
@@ -38,10 +44,12 @@ internal object AlarmNotifications {
       .setContentText(body)
       .setContentIntent(contentIntent(context, notificationId))
       .setAutoCancel(true)
+      .setSilent(true)
       .setCategory(NotificationCompat.CATEGORY_REMINDER)
       .setPriority(NotificationCompat.PRIORITY_DEFAULT)
       .build()
-    manager(context).notify(notificationId, notification)
+    manager.notify(notificationId, notification)
+    return channel == null || channel.importance >= NotificationManager.IMPORTANCE_DEFAULT
   }
 
   fun playbackNotification(

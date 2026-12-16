@@ -16,6 +16,13 @@ type District = {
 type PrayerMinutes = [fajr: number, sunrise: number, dhuhr: number, standardAsr: number, hanafiAsr: number,
   maghrib: number, isha: number];
 type Tables = Record<string, Record<string, PrayerMinutes>>;
+export type AcjuTimetables = { annual: Tables; ramadan: Tables };
+
+let timetables: AcjuTimetables = require('./acju/timetables.json');
+
+export function setAcjuTimetables(updated: AcjuTimetables) {
+  timetables = updated;
+}
 
 export const acjuTimetableUrl = 'https://www.acju.lk/prayer-times/';
 const zones = [
@@ -75,7 +82,6 @@ export function acjuZone(location?: Location): number | undefined {
 export function acjuPrayerMinutes(location: Location, date: Date): PrayerMinutes | undefined {
   const zone = acjuZone(location);
   if (!zone) return undefined;
-  const tables: { annual: Tables; ramadan: Tables } = require('./acju/timetables.json');
   const monthDay = `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-  return tables.ramadan[zone]?.[`${date.getFullYear()}-${monthDay}`] ?? tables.annual[zone]?.[monthDay];
+  return timetables.ramadan[zone]?.[`${date.getFullYear()}-${monthDay}`] ?? timetables.annual[zone]?.[monthDay];
 }

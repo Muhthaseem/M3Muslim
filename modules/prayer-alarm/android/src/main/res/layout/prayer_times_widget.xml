@@ -1,10 +1,10 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
   android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
   android:background="@drawable/prayer_widget_background" android:orientation="vertical"
-  android:paddingHorizontal="10dp" android:paddingVertical="8dp">
+  android:paddingHorizontal="10dp" android:paddingVertical="3dp">
 
-  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:orientation="horizontal" android:gravity="center_vertical">
+  <LinearLayout android:id="@+id/widget_countdown_header" android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal" android:gravity="center_vertical" android:visibility="gone">
     <TextView android:id="@+id/widget_date" android:layout_width="wrap_content" android:layout_height="wrap_content"
       android:includeFontPadding="false" android:maxLines="1" android:text="Nov 15"
       android:textSize="12sp" android:textStyle="bold" android:textColor="@color/prayer_widget_gold" />
@@ -23,49 +23,52 @@
 
   <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
     android:orientation="horizontal" android:gravity="center_vertical" android:baselineAligned="false">
-    <ImageView android:id="@+id/widget_prayer_icon" android:layout_width="24dp" android:layout_height="24dp"
-      android:layout_marginEnd="7dp" android:src="@drawable/ic_prayer_widget_sun" android:importantForAccessibility="no" />
+    <ImageView android:id="@+id/widget_prayer_icon" android:layout_width="14dp" android:layout_height="14dp"
+      android:layout_marginEnd="5dp" android:src="@drawable/ic_prayer_widget_sun" android:importantForAccessibility="no" />
     <Chronometer android:id="@+id/widget_countdown" android:layout_width="0dp" android:layout_weight="1"
       android:layout_height="match_parent" android:gravity="start|center_vertical"
       android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end"
       android:countDown="true" android:format="%s until Maghrib" android:textSize="18sp" android:textStyle="bold"
-      android:autoSizeTextType="uniform" android:autoSizeMinTextSize="13sp" android:autoSizeMaxTextSize="27sp"
+      android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9sp" android:autoSizeMaxTextSize="27sp"
       android:autoSizeStepGranularity="1sp" android:textColor="@color/prayer_widget_text" />
     <TextView android:id="@+id/widget_next_prayer" android:layout_width="0dp" android:layout_weight="1"
-      android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end"
-      android:textSize="16sp" android:textStyle="bold" android:textColor="@color/prayer_widget_text" android:visibility="gone" />
+      android:layout_height="match_parent" android:gravity="start|center_vertical"
+      android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end"
+      android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9sp" android:autoSizeMaxTextSize="16sp"
+      android:autoSizeStepGranularity="1sp" android:textSize="16sp" android:textStyle="bold"
+      android:textColor="@color/prayer_widget_text" android:visibility="gone" />
   </LinearLayout>
 
   <ProgressBar android:id="@+id/widget_progress" style="?android:attr/progressBarStyleHorizontal"
-    android:layout_width="match_parent" android:layout_height="6dp" android:indeterminate="false"
+    android:layout_width="match_parent" android:layout_height="3dp" android:indeterminate="false"
     android:max="1000" android:progress="730" android:progressDrawable="@drawable/prayer_widget_progress"
     android:contentDescription="@string/prayer_widget_day_progress" />
 
   <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:layout_marginTop="8dp" android:orientation="horizontal" android:baselineAligned="false">
+    android:layout_marginTop="2dp" android:orientation="horizontal" android:baselineAligned="false">
     <LinearLayout style="@style/PrayerCountdownCell">
-      <TextView android:id="@+id/fajr_label" style="@style/PrayerCountdownLabel" android:text="FJR" />
-      <TextView android:id="@+id/fajr_time" style="@style/PrayerCountdownTime" android:text="5:38" />
+      <TextView android:id="@+id/fajr_label" style="@style/PrayerCountdownCompactLabel" android:text="FJR" />
+      <TextView android:id="@+id/fajr_time" style="@style/PrayerCountdownCompactTime" android:text="5:38" />
     </LinearLayout>
     <LinearLayout style="@style/PrayerCountdownCell">
-      <TextView android:id="@+id/sunrise_label" style="@style/PrayerCountdownLabel" android:text="SHK" />
-      <TextView android:id="@+id/sunrise_time" style="@style/PrayerCountdownTime" android:text="6:59" />
+      <TextView android:id="@+id/sunrise_label" style="@style/PrayerCountdownCompactLabel" android:text="SHK" />
+      <TextView android:id="@+id/sunrise_time" style="@style/PrayerCountdownCompactTime" android:text="6:59" />
     </LinearLayout>
     <LinearLayout style="@style/PrayerCountdownCell">
-      <TextView android:id="@+id/dhuhr_label" style="@style/PrayerCountdownLabel" android:text="DHR" />
-      <TextView android:id="@+id/dhuhr_time" style="@style/PrayerCountdownTime" android:text="12:59" />
+      <TextView android:id="@+id/dhuhr_label" style="@style/PrayerCountdownCompactLabel" android:text="DHR" />
+      <TextView android:id="@+id/dhuhr_time" style="@style/PrayerCountdownCompactTime" android:text="12:59" />
     </LinearLayout>
     <LinearLayout style="@style/PrayerCountdownCell">
-      <TextView android:id="@+id/asr_label" style="@style/PrayerCountdownLabel" android:text="ASR" />
-      <TextView android:id="@+id/asr_time" style="@style/PrayerCountdownTime" android:text="4:21" />
+      <TextView android:id="@+id/asr_label" style="@style/PrayerCountdownCompactLabel" android:text="ASR" />
+      <TextView android:id="@+id/asr_time" style="@style/PrayerCountdownCompactTime" android:text="4:21" />
     </LinearLayout>
     <LinearLayout style="@style/PrayerCountdownCell">
-      <TextView android:id="@+id/maghrib_label" style="@style/PrayerCountdownLabel" android:text="MGB" />
-      <TextView android:id="@+id/maghrib_time" style="@style/PrayerCountdownTime" android:text="6:58" />
+      <TextView android:id="@+id/maghrib_label" style="@style/PrayerCountdownCompactLabel" android:text="MGB" />
+      <TextView android:id="@+id/maghrib_time" style="@style/PrayerCountdownCompactTime" android:text="6:58" />
     </LinearLayout>
     <LinearLayout style="@style/PrayerCountdownCell">
-      <TextView android:id="@+id/isha_label" style="@style/PrayerCountdownLabel" android:text="ISH" />
-      <TextView android:id="@+id/isha_time" style="@style/PrayerCountdownTime" android:text="8:10" />
+      <TextView android:id="@+id/isha_label" style="@style/PrayerCountdownCompactLabel" android:text="ISH" />
+      <TextView android:id="@+id/isha_time" style="@style/PrayerCountdownCompactTime" android:text="8:10" />
     </LinearLayout>
   </LinearLayout>
 </LinearLayout>

@@ -10,4 +10,16 @@
   <string name="prayer_clock_widget_empty">Open M3 Muslim to load prayer times</string>
   <string name="prayer_weather_widget_label">Prayer Clock &amp; Weather</string>
   <string name="prayer_weather_widget_description">Live clock, local weather, and prayer times.</string>
+  <string name="prayer_schedule_widget_label">Prayer Schedule</string>
+  <string name="prayer_schedule_widget_description">Today’s five prayer times and sunrise.</string>
+  <string name="alarm_post_azan_heading">AZAN COMPLETE</string>
+  <string name="alarm_dua_title">Dua after Azan</string>
+  <string name="alarm_dua_arabic">اللَّهُمَّ رَبَّ هَذِهِ الدَّعْوَةِ التَّامَّةِ، وَالصَّلَاةِ الْقَائِمَةِ، آتِ مُحَمَّدًا الْوَسِيلَةَ وَالْفَضِيلَةَ، وَابْعَثْهُ مَقَامًا مَحْمُودًا الَّذِي وَعَدْتَهُ.</string>
+  <string name="alarm_dua_english">O Allah, Lord of this perfect call and of the prayer about to be offered, grant Muhammad al-Wasilah and distinction, and raise him to the praised station You promised him.</string>
+  <string name="alarm_dua_tamil">அல்லாஹ்வே! இந்த நிறைவான அழைப்புக்கும் நிறைவேற்றப்படவிருக்கும் தொழுகைக்கும் இறைவனே! முஹம்மதுக்கு அல்-வஸீலாவையும் சிறப்பையும் வழங்குவாயாக. நீ அவருக்கு வாக்களித்த புகழுக்குரிய நிலைக்கு அவரை உயர்த்துவாயாக.</string>
+  <string name="alarm_dua_sinhala">අල්ලාහ් දෙවියනි! මේ පරිපූර්ණ කැඳවීමේත් ඉටු කිරීමට නියමිත සලාතයේත් පරමාධිපතියාණනි! මුහම්මද්ට අල්-වසීලාව සහ උසස් ගෞරවය පිරිනමනු මැනව. ඔබ ඔහුට පොරොන්දු වූ ප්‍රශංසනීය ස්ථානයට ඔහු උසස් කරනු මැනව.</string>
+  <string name="alarm_dua_source">Sahih al-Bukhari · 614</string>
+  <string name="alarm_dua_play">Play Arabic dua</string>
+  <string name="alarm_dua_voice_unavailable">Enable an Arabic text-to-speech voice on this device to hear the dua.</string>
+  <string name="alarm_dua_done">Done</string>
 </resources>

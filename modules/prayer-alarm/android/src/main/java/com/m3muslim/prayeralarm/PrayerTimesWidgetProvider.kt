@@ -103,7 +103,8 @@ open class PrayerTimesWidgetProvider : AppWidgetProvider() {
       val component = ComponentName(context, PrayerTimesWidgetProvider::class.java)
       val ids = manager.getAppWidgetIds(component)
       val liveIds = manager.getAppWidgetIds(ComponentName(context, PrayerLiveClockWidgetProvider::class.java))
-      if (ids.isEmpty() && liveIds.isEmpty()) return
+      val scheduleIds = manager.getAppWidgetIds(ComponentName(context, PrayerScheduleWidgetProvider::class.java))
+      if (ids.isEmpty() && liveIds.isEmpty() && scheduleIds.isEmpty()) return
 
       val data = readData(context)
       val now = System.currentTimeMillis()
@@ -115,6 +116,10 @@ open class PrayerTimesWidgetProvider : AppWidgetProvider() {
         this.timeZone = timeZone
       }.format(Date(now))
       val today = findDaySchedule(data, todayKey)
+      if (scheduleIds.isNotEmpty()) {
+        PrayerScheduleWidgetProvider.updateWidgets(context, manager, scheduleIds, today, timeZone, upcoming)
+      }
+      if (ids.isEmpty() && liveIds.isEmpty()) return
       val date = SimpleDateFormat("MMM d", Locale.getDefault()).apply {
         this.timeZone = timeZone
       }.format(Date(now))

@@ -90,7 +90,9 @@ $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 npm.cmd run android
 ```
 
-`expo run:android` prebuilds if needed, compiles the native app, installs it, and starts Metro. Keep that Metro session open. Reload JS from the app; rebuild native code only after Kotlin, Gradle, manifest, or plugin changes.
+`expo run:android` prebuilds if needed, compiles the native app, installs it, and starts Metro. Keep that Metro session open. Reload JS from the app after JavaScript changes. Rebuild and reinstall after Kotlin, Gradle, manifest, or plugin changes.
+
+Quran and Dua lock-screen controls require the Android playback service in the installed app. If Expo reports a playback-service binding error, install a fresh development build with `npm.cmd run android` or install the latest release APK. Expo Go can play recitations while open.
 
 On the phone, allow **notifications** and **Alarms & reminders** (exact alarms). Without exact alarms, Azan can be delayed. Add widgets from the launcher widget picker or from in-app widget controls.
 

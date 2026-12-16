@@ -8,16 +8,21 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.Button
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -34,10 +39,16 @@ class PrayerAlarmActivity : Activity() {
   private var activeTimeZone: TimeZone = TimeZone.getDefault()
   private var emblemAnimator: AnimatorSet? = null
   private var playbackEndedReceiverRegistered = false
+  private var duaVisible = false
+  private var duaVolume = 0f
+  private var duaAutoPlayAttempted = false
+  private var duaPlayer: MediaPlayer? = null
+  private var duaViewStarted = false
 
   private val clockTick = object : Runnable {
     override fun run() {
       updateLiveClock()
+      if (duaVisible && !PrayerAudio.allowsSound(this@PrayerAlarmActivity)) stopDuaAudio()
       clockHandler.postDelayed(this, 1000L)
     }
   }
@@ -45,7 +56,7 @@ class PrayerAlarmActivity : Activity() {
   private val playbackEndedReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       if (intent.action == PrayerPlaybackService.ACTION_PLAYBACK_ENDED) {
-        closeAlarmScreen()
+        if (!showCompletedAzan(animate = true)) closeAlarmScreen()
       }
     }
   }
@@ -56,6 +67,7 @@ class PrayerAlarmActivity : Activity() {
     WindowCompat.setDecorFitsSystemWindows(window, false)
     setContentView(R.layout.activity_prayer_alarm)
     applySafeInsets(findViewById(R.id.alarm_root))
+    duaAutoPlayAttempted = savedInstanceState?.getBoolean(STATE_DUA_AUTOPLAY_ATTEMPTED) == true
     bindAlarmContent(intent)
     findViewById<Button>(R.id.alarm_stop_button).setOnClickListener {
       stopAzanAndClose()
@@ -66,11 +78,15 @@ class PrayerAlarmActivity : Activity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    stopDuaAudio()
+    duaAutoPlayAttempted = false
+    resetDuaCard()
     bindAlarmContent(intent)
   }
 
   override fun onStart() {
     super.onStart()
+    duaViewStarted = true
     registerPlaybackEndedReceiver()
     clockHandler.removeCallbacks(clockTick)
     clockHandler.post(clockTick)
@@ -78,12 +94,14 @@ class PrayerAlarmActivity : Activity() {
 
   override fun onResume() {
     super.onResume()
-    if (!PrayerPlaybackService.isPlaying) {
+    if (!PrayerPlaybackService.isPlaying && !showCompletedAzan(animate = false)) {
       closeAlarmScreen()
     }
   }
 
   override fun onStop() {
+    duaViewStarted = false
+    stopDuaAudio()
     clockHandler.removeCallbacks(clockTick)
     unregisterPlaybackEndedReceiver()
     super.onStop()
@@ -91,9 +109,16 @@ class PrayerAlarmActivity : Activity() {
 
   override fun onDestroy() {
     emblemAnimator?.cancel()
+    findViewById<View>(R.id.alarm_quote_card).animate().cancel()
+    stopDuaAudio()
     clockHandler.removeCallbacks(clockTick)
     unregisterPlaybackEndedReceiver()
     super.onDestroy()
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    outState.putBoolean(STATE_DUA_AUTOPLAY_ATTEMPTED, duaAutoPlayAttempted)
+    super.onSaveInstanceState(outState)
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -180,6 +205,14 @@ class PrayerAlarmActivity : Activity() {
     val quote = PrayerQuotes.forPrayer(prayer, triggerAt)
     findViewById<TextView>(R.id.alarm_quote_badge).text = quote.category
     findViewById<TextView>(R.id.alarm_quote_text).text = quote.text
+    findViewById<TextView>(R.id.alarm_quote_tamil).apply {
+      textLocale = Locale.forLanguageTag("ta-LK")
+      text = quote.tamil
+    }
+    findViewById<TextView>(R.id.alarm_quote_sinhala).apply {
+      textLocale = Locale.forLanguageTag("si-LK")
+      text = quote.sinhala
+    }
     findViewById<TextView>(R.id.alarm_quote_source).text = quote.source
 
     updateLiveClock()
@@ -199,6 +232,122 @@ class PrayerAlarmActivity : Activity() {
     SimpleDateFormat("h:mm", Locale.getDefault()).apply {
       this.timeZone = timeZone
     }.format(Date(timestamp))
+
+  private fun showCompletedAzan(animate: Boolean): Boolean {
+    val completion = PrayerPlaybackService.completedAzan ?: return false
+    if (completion.triggerAt != intent.getLongExtra(EXTRA_TRIGGER_AT, 0L)) return false
+    if (duaVisible) return true
+    duaVisible = true
+    duaVolume = completion.volume
+
+    val card = findViewById<View>(R.id.alarm_quote_card)
+    card.animate().cancel()
+    val useMotion = animate && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled())
+    if (useMotion) {
+      card.animate().alpha(0f).scaleX(0.98f).scaleY(0.98f).setStartDelay(0).setDuration(160)
+        .withEndAction { bindDuaCard(card, animate = true) }
+        .start()
+    } else {
+      bindDuaCard(card, animate = false)
+    }
+    return true
+  }
+
+  private fun bindDuaCard(card: View, animate: Boolean) {
+    findViewById<View>(R.id.alarm_current_clock).visibility = View.GONE
+    findViewById<View>(R.id.alarm_date_line).visibility = View.GONE
+    findViewById<View>(R.id.alarm_emblem_container).visibility = View.GONE
+    findViewById<TextView>(R.id.alarm_eyebrow).setText(R.string.alarm_post_azan_heading)
+    findViewById<TextView>(R.id.alarm_quote_badge).setText(R.string.alarm_dua_title)
+    findViewById<TextView>(R.id.alarm_dua_arabic).apply {
+      textLocale = Locale.forLanguageTag("ar")
+      setText(R.string.alarm_dua_arabic)
+      visibility = View.VISIBLE
+    }
+    findViewById<TextView>(R.id.alarm_quote_text).apply {
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+      setText(R.string.alarm_dua_english)
+    }
+    findViewById<TextView>(R.id.alarm_quote_tamil).setText(R.string.alarm_dua_tamil)
+    findViewById<TextView>(R.id.alarm_quote_sinhala).setText(R.string.alarm_dua_sinhala)
+    findViewById<TextView>(R.id.alarm_quote_source).setText(R.string.alarm_dua_source)
+    findViewById<Button>(R.id.alarm_stop_button).setText(R.string.alarm_dua_done)
+    if (animate) {
+      card.translationY = 12f * resources.displayMetrics.density
+      card.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+        .setDuration(260).setInterpolator(DecelerateInterpolator()).start()
+    } else {
+      card.alpha = 1f
+    }
+    findViewById<ScrollView>(R.id.alarm_scroll).scrollTo(0, 0)
+    if (!duaAutoPlayAttempted && duaViewStarted) {
+      duaAutoPlayAttempted = true
+      playDuaAudio()
+    }
+  }
+
+  private fun resetDuaCard() {
+    duaVisible = false
+    val card = findViewById<View>(R.id.alarm_quote_card)
+    card.animate().cancel()
+    card.alpha = 1f
+    card.scaleX = 1f
+    card.scaleY = 1f
+    card.translationY = 0f
+    findViewById<View>(R.id.alarm_current_clock).visibility = View.VISIBLE
+    findViewById<View>(R.id.alarm_date_line).visibility = View.VISIBLE
+    findViewById<View>(R.id.alarm_emblem_container).visibility = View.VISIBLE
+    findViewById<TextView>(R.id.alarm_eyebrow).text = "IT'S TIME FOR"
+    findViewById<TextView>(R.id.alarm_quote_text).setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+    findViewById<View>(R.id.alarm_dua_arabic).visibility = View.GONE
+    findViewById<Button>(R.id.alarm_stop_button).text = "Stop Azan"
+    findViewById<ScrollView>(R.id.alarm_scroll).scrollTo(0, 0)
+  }
+
+  private fun playDuaAudio() {
+    if (!duaVisible || !duaViewStarted || duaVolume <= 0f || !PrayerAudio.allowsSound(this)) return
+    stopDuaAudio()
+    val resourceId = resources.getIdentifier("dua_after_azan", "raw", packageName)
+    if (resourceId == 0) return
+    try {
+      val player = MediaPlayer()
+      duaPlayer = player
+      player.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
+      player.setAudioAttributes(
+        AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_ALARM)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+          .build()
+      )
+      val vol = duaVolume.coerceIn(0f, 1f)
+      player.setVolume(vol, vol)
+      player.setOnCompletionListener { stopDuaAudio() }
+      player.setOnErrorListener { _, _, _ ->
+        stopDuaAudio()
+        true
+      }
+      player.setOnPreparedListener {
+        if (duaVisible && duaViewStarted) it.start()
+      }
+      resources.openRawResourceFd(resourceId).use {
+        player.setDataSource(it.fileDescriptor, it.startOffset, it.length)
+      }
+      player.prepareAsync()
+    } catch (_: Exception) {
+      stopDuaAudio()
+    }
+  }
+
+  private fun stopDuaAudio() {
+    duaPlayer?.let {
+      try {
+        it.stop()
+      } catch (_: Exception) {
+      }
+      it.release()
+    }
+    duaPlayer = null
+  }
 
   private fun startUiAnimations() {
     val emblemCircle = findViewById<View>(R.id.alarm_emblem_circle)
@@ -273,6 +422,7 @@ class PrayerAlarmActivity : Activity() {
 
     private const val WIDGET_PREFS = "m3muslim_prayer_widget"
     private const val WIDGET_DATA_KEY = "widget_data"
+    private const val STATE_DUA_AUTOPLAY_ATTEMPTED = "duaAutoplayAttempted"
 
     fun createIntent(
       context: Context,

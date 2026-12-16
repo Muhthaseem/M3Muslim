@@ -2,6 +2,7 @@ package com.m3muslim.prayeralarm
 
 import android.app.ActivityManager
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -47,6 +48,9 @@ class PrayerPlaybackService : Service() {
         Intent.ACTION_SCREEN_OFF,
         ACTION_VOLUME_CHANGED,
         ACTION_STREAM_MUTE_CHANGED -> stopPlayback(latestStartId)
+        NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
+          if (!PrayerAudio.allowsAlerts(context)) stopPlayback(latestStartId)
+        }
         AudioManager.RINGER_MODE_CHANGED_ACTION -> {
           if (isInitialStickyBroadcast) return
           val currentMode = (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.ringerMode
@@ -74,6 +78,7 @@ class PrayerPlaybackService : Service() {
     AlarmNotifications.createChannels(this)
     completed = false
     cleanupPlaybackResources()
+    completedAzan = null
     notificationId = intent.getIntExtra(
       "notificationId",
       PrayerAlarmReceiver.notificationId(intent.getStringExtra("id").orEmpty())
@@ -112,6 +117,7 @@ class PrayerPlaybackService : Service() {
       addAction(ACTION_VOLUME_CHANGED)
       addAction(ACTION_STREAM_MUTE_CHANGED)
       addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+      addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
     }
     ContextCompat.registerReceiver(
       this,
@@ -229,6 +235,10 @@ class PrayerPlaybackService : Service() {
   }
 
   private fun startAzan(intent: Intent, startId: Int, generation: Int) {
+    if (!PrayerAudio.allowsSound(this)) {
+      finishPlayback(startId, generation)
+      return
+    }
     val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
     audioManager = manager
     @Suppress("DEPRECATION")
@@ -262,13 +272,20 @@ class PrayerPlaybackService : Service() {
       )
       val volume = intent.getFloatExtra("volume", 1f).coerceIn(0f, 1f)
       player.setVolume(volume, volume)
-      player.setOnCompletionListener { finishPlayback(startId, generation) }
+      player.setOnCompletionListener {
+        if (!completed && generation == playbackGeneration) {
+          completedAzan = CompletedAzan(triggerAt, volume)
+          finishPlayback(startId, generation)
+        }
+      }
       player.setOnErrorListener { _, _, _ ->
         finishPlayback(startId, generation)
         true
       }
       player.setOnPreparedListener {
-        if (generation == playbackGeneration && !completed) it.start()
+        if (generation == playbackGeneration && !completed) {
+          if (PrayerAudio.allowsSound(this)) it.start() else finishPlayback(startId, generation)
+        }
       }
       val descriptor = resources.openRawResourceFd(resourceId)
       descriptor.use {
@@ -349,6 +366,12 @@ class PrayerPlaybackService : Service() {
 
     @Volatile
     var isPlaying: Boolean = false
+      private set
+
+    internal data class CompletedAzan(val triggerAt: Long, val volume: Float)
+
+    @Volatile
+    internal var completedAzan: CompletedAzan? = null
       private set
 
     fun stop(context: Context) {

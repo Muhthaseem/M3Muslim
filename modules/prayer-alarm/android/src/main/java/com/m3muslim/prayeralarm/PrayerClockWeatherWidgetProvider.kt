@@ -133,6 +133,9 @@ class PrayerClockWeatherWidgetProvider : AppWidgetProvider() {
 
       ids.forEach { id ->
         val views = RemoteViews(context.packageName, R.layout.prayer_times_widget)
+        val height = manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+        views.setViewVisibility(R.id.widget_countdown_header, if (height >= 84) View.VISIBLE else View.GONE)
+        views.setViewVisibility(R.id.widget_progress, if (height in 1..45) View.GONE else View.VISIBLE)
         views.setTextViewText(R.id.widget_date, date)
         views.setTextViewText(R.id.widget_hijri, hijriDate)
         views.setTextViewText(R.id.widget_location, location)
@@ -174,7 +177,8 @@ class PrayerClockWeatherWidgetProvider : AppWidgetProvider() {
     private fun hasWidgets(context: Context): Boolean {
       val manager = AppWidgetManager.getInstance(context)
       return listOf(PrayerTimesWidgetProvider::class.java, PrayerClockWeatherWidgetProvider::class.java,
-        PrayerLiveClockWidgetProvider::class.java, PrayerWeatherWidgetProvider::class.java)
+        PrayerLiveClockWidgetProvider::class.java, PrayerWeatherWidgetProvider::class.java,
+        PrayerScheduleWidgetProvider::class.java)
         .any { manager.getAppWidgetIds(ComponentName(context, it)).isNotEmpty() }
     }
 

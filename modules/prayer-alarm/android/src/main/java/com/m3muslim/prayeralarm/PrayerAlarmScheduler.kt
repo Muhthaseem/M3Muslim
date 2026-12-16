@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import org.json.JSONArray
@@ -12,15 +13,14 @@ import org.json.JSONObject
 internal object PrayerAlarmScheduler {
   private const val PREFERENCES = "m3muslim_prayer_alarms"
   private const val SCHEDULE_KEY = "schedule"
+  private const val REGISTERED_KEY = "registered_alarms"
+  private const val WINDOW_SIZE = 24
 
+  @Synchronized
   fun replaceSchedule(context: Context, serializedSchedule: String) {
     val incoming = JSONArray(serializedSchedule)
     val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     val previous = JSONArray(preferences.getString(SCHEDULE_KEY, "[]"))
-    for (index in 0 until previous.length()) {
-      cancel(context, previous.optJSONObject(index)?.optString("id").orEmpty())
-    }
-
     val future = JSONArray()
     val now = System.currentTimeMillis()
     for (index in 0 until incoming.length()) {
@@ -29,12 +29,10 @@ internal object PrayerAlarmScheduler {
       future.put(event)
     }
 
-    check(preferences.edit().putString(SCHEDULE_KEY, future.toString()).commit()) {
-      "Could not persist the prayer alarm schedule."
-    }
-    scheduleAll(context, future)
+    reconcileWindow(context, preferences, previous, sorted(future), reschedule = true)
   }
 
+  @Synchronized
   fun restoreSchedule(context: Context) {
     val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     val stored = JSONArray(preferences.getString(SCHEDULE_KEY, "[]"))
@@ -44,16 +42,12 @@ internal object PrayerAlarmScheduler {
       val event = stored.optJSONObject(index) ?: continue
       if (event.optLong("triggerAt") > now) {
         future.put(event)
-      } else {
-        cancel(context, event.optString("id"))
       }
     }
-    check(preferences.edit().putString(SCHEDULE_KEY, future.toString()).commit()) {
-      "Could not persist the restored prayer alarm schedule."
-    }
-    scheduleAll(context, future)
+    reconcileWindow(context, preferences, stored, sorted(future), reschedule = true)
   }
 
+  @Synchronized
   fun consumeEvent(context: Context, id: String): JSONObject? {
     if (id.isBlank()) return null
     val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
@@ -70,20 +64,50 @@ internal object PrayerAlarmScheduler {
     }
     if (match == null) return null
     if (match.optLong("triggerAt") > System.currentTimeMillis()) return null
-    check(preferences.edit().putString(SCHEDULE_KEY, remaining.toString()).commit()) {
-      "Could not persist the consumed prayer alarm schedule."
-    }
+    reconcileWindow(context, preferences, stored, remaining)
     return match
   }
 
-  private fun scheduleAll(context: Context, schedule: JSONArray) {
-    val alarmManager = context.getSystemService(AlarmManager::class.java)
-      ?: error("Android alarm service is unavailable.")
+  private fun sorted(schedule: JSONArray): JSONArray = JSONArray(
+    (0 until schedule.length()).mapNotNull(schedule::optJSONObject).sortedBy { it.optLong("triggerAt") }
+  )
+
+  private fun reconcileWindow(
+    context: Context,
+    preferences: SharedPreferences,
+    previous: JSONArray,
+    schedule: JSONArray,
+    reschedule: Boolean = false
+  ) {
+    val registered = preferences.getStringSet(REGISTERED_KEY, null)
+      // Builds before the rolling window registered every stored alarm.
+      ?: (0 until previous.length()).mapNotNull { previous.optJSONObject(it)?.optString("id") }.toSet()
     val now = System.currentTimeMillis()
+    val pending = linkedMapOf<String, JSONObject>()
+    val due = mutableSetOf<String>()
     for (index in 0 until schedule.length()) {
       val event = schedule.optJSONObject(index) ?: continue
+      val id = event.optString("id")
+      if (id.isBlank()) continue
+      if (event.optLong("triggerAt") <= now) {
+        if (!reschedule && id in registered) due.add(id)
+      } else {
+        pending[id] = event
+        if (pending.size >= WINDOW_SIZE) break
+      }
+    }
+    val nextRegistered = pending.keys + due
+    check(preferences.edit()
+      .putString(SCHEDULE_KEY, schedule.toString())
+      .putStringSet(REGISTERED_KEY, nextRegistered)
+      .commit()) { "Could not persist the prayer alarm schedule." }
+
+    (registered - nextRegistered).forEach { cancel(context, it) }
+    val alarmManager = context.getSystemService(AlarmManager::class.java)
+      ?: error("Android alarm service is unavailable.")
+    for ((id, event) in pending) {
+      if (!reschedule && id in registered) continue
       val triggerAt = event.optLong("triggerAt")
-      if (triggerAt <= now) continue
       val pendingIntent = pendingIntent(context, event, PendingIntent.FLAG_UPDATE_CURRENT) ?: continue
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
         alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)

@@ -25,13 +25,32 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
     val notificationId = notificationId(id)
     val prayer = event.optString("prayer")
     when (event.optString("type")) {
-      "reminder" -> AlarmNotifications.showReminder(
-        context,
-        notificationId,
-        event.optString("title"),
-        event.optString("body")
-      )
+      "reminder" -> {
+        val posted = AlarmNotifications.showReminder(context, notificationId, event.optString("title"), event.optString("body"))
+        if (posted) {
+          if (event.optDouble("volume", 0.6) > 0.0) {
+            PrayerAudio.vibrateIfInVibrateMode(context, longArrayOf(0, 180))
+          }
+          val pending = goAsync()
+          val playback = PrayerAudio.playReminder(
+            context,
+            event.optString("soundResource"),
+            event.optDouble("volume", 0.6).toFloat(),
+            pending::finish
+          )
+          if (playback == null) pending.finish()
+        }
+      }
       "prayer" -> {
+        if (!PrayerAudio.allowsSound(context)) {
+          AlarmNotifications.showReminder(context, notificationId, event.optString("title"), "It is time for $prayer prayer.")
+          if (event.optBoolean("vibrationEnabled")) {
+            PrayerAudio.vibrateIfInVibrateMode(context, event.optJSONArray("vibrationPattern").toLongArray() ?: longArrayOf())
+          }
+          PrayerTimesWidgetProvider.updateAll(context)
+          PrayerClockWeatherWidgetProvider.updateAll(context)
+          return
+        }
         val serviceIntent = Intent(context, PrayerPlaybackService::class.java).apply {
           putExtra("id", id)
           putExtra("type", "prayer")

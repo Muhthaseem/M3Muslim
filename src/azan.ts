@@ -4,6 +4,16 @@ export type PrayerKey = 'Fajr' | 'Dhuhr' | 'Asr' | 'Maghrib' | 'Isha';
 export type AzanPresetId = 'classic' | 'makkah' | 'madinah' | 'fajr-special' | 'omar-hisham';
 export type AzanVibrationPatternId = 'short' | 'double' | 'pulse' | 'long';
 
+export const REMINDER_TONES = [
+  { id: 'reminder_chime', name: 'Chime' },
+  { id: 'reminder_bells', name: 'Bells' },
+  { id: 'reminder_pulse', name: 'Pulse' },
+  { id: 'reminder_marimba', name: 'Marimba' },
+  { id: 'reminder_harp', name: 'Harp' },
+  { id: 'reminder_ascending', name: 'Ascending' },
+] as const;
+export type ReminderToneId = (typeof REMINDER_TONES)[number]['id'];
+
 export type AzanPreset = {
   id: AzanPresetId;
   name: string;
@@ -16,6 +26,8 @@ export type PrayerAzanSetting = {
   volume: number;
   reminderEnabled: boolean;
   reminderMinutesBefore: number;
+  reminderTone: ReminderToneId;
+  reminderVolume: number;
   vibrationEnabled: boolean;
   vibrationPattern: AzanVibrationPatternId;
 };
@@ -33,6 +45,7 @@ export const AZAN_PRESETS: AzanPreset[] = [
 const AZAN_KEY = '@m3muslim/azan-settings';
 const AZAN_SCHEMA = 3;
 const vibrationPatternIds: AzanVibrationPatternId[] = ['short', 'double', 'pulse', 'long'];
+const defaultReminderAudio = { reminderTone: REMINDER_TONES[0].id, reminderVolume: 60 };
 
 export const defaultAzanSettings: AzanSettings = {
   Fajr: {
@@ -41,6 +54,7 @@ export const defaultAzanSettings: AzanSettings = {
     volume: 80,
     reminderEnabled: true,
     reminderMinutesBefore: 10,
+    ...defaultReminderAudio,
     vibrationEnabled: false,
     vibrationPattern: 'short',
   },
@@ -50,6 +64,7 @@ export const defaultAzanSettings: AzanSettings = {
     volume: 80,
     reminderEnabled: true,
     reminderMinutesBefore: 10,
+    ...defaultReminderAudio,
     vibrationEnabled: false,
     vibrationPattern: 'short',
   },
@@ -59,6 +74,7 @@ export const defaultAzanSettings: AzanSettings = {
     volume: 80,
     reminderEnabled: true,
     reminderMinutesBefore: 10,
+    ...defaultReminderAudio,
     vibrationEnabled: false,
     vibrationPattern: 'short',
   },
@@ -68,6 +84,7 @@ export const defaultAzanSettings: AzanSettings = {
     volume: 80,
     reminderEnabled: true,
     reminderMinutesBefore: 10,
+    ...defaultReminderAudio,
     vibrationEnabled: false,
     vibrationPattern: 'short',
   },
@@ -77,6 +94,7 @@ export const defaultAzanSettings: AzanSettings = {
     volume: 80,
     reminderEnabled: true,
     reminderMinutesBefore: 10,
+    ...defaultReminderAudio,
     vibrationEnabled: false,
     vibrationPattern: 'short',
   },
@@ -118,6 +136,12 @@ function mergeSetting(value: PrayerAzanSetting | undefined, fallback: PrayerAzan
     reminderMinutesBefore: typeof value.reminderMinutesBefore === 'number'
       ? Math.min(60, Math.max(1, Math.round(value.reminderMinutesBefore)))
       : fallback.reminderMinutesBefore,
+    reminderTone: REMINDER_TONES.some(({ id }) => id === value.reminderTone)
+      ? value.reminderTone
+      : fallback.reminderTone,
+    reminderVolume: Number.isFinite(value.reminderVolume)
+      ? Math.min(100, Math.max(0, Math.round(value.reminderVolume)))
+      : fallback.reminderVolume,
     vibrationEnabled: typeof value.vibrationEnabled === 'boolean'
       ? value.vibrationEnabled
       : fallback.vibrationEnabled,

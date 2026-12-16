@@ -52,6 +52,7 @@
   </LinearLayout>
 
   <ScrollView
+    android:id="@+id/alarm_scroll"
     android:layout_width="match_parent"
     android:layout_height="0dp"
     android:layout_weight="1"
@@ -64,7 +65,7 @@
     <LinearLayout
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:gravity="center_horizontal"
+      android:gravity="center"
       android:orientation="vertical"
       android:paddingTop="8dp"
       android:paddingBottom="8dp">
@@ -143,6 +144,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
         android:background="@drawable/prayer_alarm_quote_card"
+        android:gravity="center_horizontal"
         android:orientation="vertical"
         android:padding="16dp">
 
@@ -157,19 +159,53 @@
           android:textStyle="bold" />
 
         <TextView
+          android:id="@+id/alarm_dua_arabic"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="8dp"
+          android:gravity="center"
+          android:lineSpacingExtra="4dp"
+          android:textColor="#F4F5F4"
+          android:textDirection="rtl"
+          android:textSize="24sp"
+          android:visibility="gone" />
+
+        <TextView
           android:id="@+id/alarm_quote_text"
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
           android:layout_marginTop="8dp"
+          android:gravity="center"
           android:lineSpacingExtra="3dp"
           android:textColor="#EBF0EC"
           android:textSize="15sp" />
+
+        <TextView
+          android:id="@+id/alarm_quote_tamil"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="8dp"
+          android:gravity="center"
+          android:lineSpacingExtra="2dp"
+          android:textColor="#CDDBD2"
+          android:textSize="12sp" />
+
+        <TextView
+          android:id="@+id/alarm_quote_sinhala"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="6dp"
+          android:gravity="center"
+          android:lineSpacingExtra="2dp"
+          android:textColor="#CDDBD2"
+          android:textSize="12sp" />
 
         <TextView
           android:id="@+id/alarm_quote_source"
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
           android:layout_marginTop="10dp"
+          android:gravity="center"
           android:textColor="#91A399"
           android:textSize="12sp"
           android:textStyle="bold" />

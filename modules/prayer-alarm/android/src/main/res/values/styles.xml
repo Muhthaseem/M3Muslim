@@ -48,4 +48,19 @@
     <item name="android:ellipsize">end</item>
     <item name="android:textColor">@color/prayer_widget_text</item>
   </style>
+  <style name="PrayerCountdownCompactTime" parent="PrayerCountdownTime">
+    <item name="android:layout_marginTop">0dp</item>
+    <item name="android:textSize">11sp</item>
+  </style>
+  <style name="PrayerCountdownCompactLabel" parent="PrayerCountdownLabel">
+    <item name="android:textSize">8sp</item>
+  </style>
+  <style name="PrayerWeatherTime" parent="PrayerCountdownTime">
+    <item name="android:layout_height">23dp</item>
+    <item name="android:textSize">16sp</item>
+    <item name="android:autoSizeTextType">uniform</item>
+    <item name="android:autoSizeMinTextSize">12sp</item>
+    <item name="android:autoSizeMaxTextSize">17sp</item>
+    <item name="android:autoSizeStepGranularity">1sp</item>
+  </style>
 </resources>

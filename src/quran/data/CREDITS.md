@@ -8,3 +8,10 @@
 - **Arabic alphabet recording** is by Atef1975 under CC BY-SA 4.0. The included file was converted from Ogg Vorbis to MP3. The app uses excerpts of the recording to teach letter names. [Original recording](https://commons.wikimedia.org/wiki/File:Arabic_alphabets.ogg) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
 - **Lesson examples** present 56 words from the Tanzil text with English reading cues and excerpts of Alafasy's recitation selected using the existing word timings. Word endings in connected recitation can differ from those heard at the end of an ayah. The reading cues and excerpt boundaries still need qualified listening review. [Quranic Arabic Corpus language reference](https://corpus.quran.com/documentation/) · [OpenLearn Arabic introduction](https://www.open.edu/openlearn/education-development/introduction-arabic)
 - **Arabic font** is Amiri Quran by the Amiri Project, with its SIL Open Font License included. [Amiri project](https://github.com/aliftype/amiri)
+# Duas
+
+The Duas library adapts OpenDua catalogue v0.0.5, based on *Hisn al-Muslim* by Sa’id ibn Ali ibn Wahf al-Qahtani. OpenDua supplies the Arabic transcription, transliteration, and English translation. M3 Muslim selected the entries with recordings and added Tamil and Sinhala translations for selected everyday duas. [OpenDua data licence (CC BY 4.0)](https://opendua.hdfund.org/licence/data/)
+
+Recitation by Muhammad Jumah for OpenDua. The app bundles the corresponding MP3s from audio release v0.0.3. [OpenDua audio licence (CC BY 4.0)](https://opendua.hdfund.org/licence/audio/)
+
+Dua word timings are estimated from the bundled recordings using the Parseh Arabic CTC model, an Apache-2.0 export of the Arabic Wav2Vec2 model by Jonathan Grosman. Low-confidence alignments are omitted. [Parseh model](https://huggingface.co/parseh/aligner-ar) · [Source model](https://huggingface.co/jonatasgrosman/wav2vec2-large-xlsr-53-arabic)

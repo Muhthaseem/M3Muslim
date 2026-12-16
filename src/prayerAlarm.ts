@@ -85,6 +85,10 @@ export function buildPrayerAlarmSchedule(
           id: `reminder:${keyDate}:${prayerKey}`,
           triggerAt: reminderAt,
           type: 'reminder',
+          soundResource: setting.reminderTone,
+          volume: setting.reminderVolume / 100,
+          vibrationEnabled: false,
+          vibrationPattern: [],
           title: `${prayerKey} in ${setting.reminderMinutesBefore} minutes`,
           body: `Prayer starts at ${formatTimeInTimeZone(prayer.time, position.timeZoneId)}.`,
         });

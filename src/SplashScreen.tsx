@@ -224,8 +224,8 @@ export function SplashScreen({ ready, version, developer, onFinish }: SplashScre
       </View>
 
       <View style={styles.footer}>
-        <Text style={styles.developerCredit}>Developed by {developer}</Text>
-        <Text style={styles.versionText}>Version {version}</Text>
+        <Text style={styles.developerLabel}>Developed by</Text>
+        <Text style={styles.developerName}>{developer}</Text>
       </View>
     </Animated.View>
   );
@@ -336,18 +336,20 @@ const styles = StyleSheet.create({
   },
   footer: {
     alignItems: 'center',
-    gap: 4,
+    gap: 3,
   },
-  developerCredit: {
-    color: '#F4F5F4',
-    fontSize: 14,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  versionText: {
-    color: '#88998F',
+  developerLabel: {
+    color: '#9FB1A6',
     fontSize: 11,
     fontWeight: '600',
-    marginTop: 2,
+    letterSpacing: 1.2,
+    textAlign: 'center',
+  },
+  developerName: {
+    color: '#F4F5F4',
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+    textAlign: 'center',
   },
 });

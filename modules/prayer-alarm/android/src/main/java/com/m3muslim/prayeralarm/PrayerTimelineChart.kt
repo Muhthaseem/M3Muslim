@@ -37,7 +37,7 @@ internal object PrayerTimelineChart {
     val widgetHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
     if (widgetWidth <= 0 || widgetHeight <= 0) return if (besideClock) 245 else 145
     val contentWidth = (widgetWidth - 20).coerceAtLeast(1)
-    val chartWidth = if (besideClock) contentWidth * 0.625f - 4 else contentWidth.toFloat()
+    val chartWidth = if (besideClock) contentWidth * (5f / 9f) - 4 else contentWidth.toFloat()
     val chartHeight = widgetHeight - if (besideClock) 34 else 75
     return (chartHeight * WIDTH / chartWidth.coerceAtLeast(1f)).toInt()
       .coerceIn(if (besideClock) 145 else 105, 480)
@@ -49,7 +49,7 @@ internal object PrayerTimelineChart {
     nextPrayer: Pair<String, Long>?,
     timeZone: TimeZone,
     height: Int,
-    withAzanTimes: Boolean = false
+    besideClock: Boolean = false
   ): Bitmap? {
     val prayers = daySchedule?.optJSONArray("prayers") ?: return null
     val calendar = Calendar.getInstance(timeZone).apply {
@@ -73,8 +73,8 @@ internal object PrayerTimelineChart {
     val sunset = daySchedule.optLong("sunsetAt").takeIf { it in (sunrise + 1) until dayEnd }
       ?: events.firstOrNull { it.name == "Maghrib" && it.time > sunrise }?.time
       ?: return null
-    val horizon = height - if (withAzanTimes) 83f else 48f
-    val labelledEvents = if (withAzanTimes) events.filter { it.name in shortLabels } else events
+    val horizon = height - if (besideClock) 79f else 66f
+    val labelledEvents = if (besideClock) events.filter { it.name in shortLabels } else events
     if (labelledEvents.isEmpty()) return null
 
     fun xAt(time: Long): Float =
@@ -136,15 +136,14 @@ internal object PrayerTimelineChart {
     canvas.drawLine(currentX, 9f, currentX, horizon + 12f, paint)
 
     val labels = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      textSize = if (withAzanTimes) 27f else 21f
       textAlign = Paint.Align.CENTER
       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
     val positions = labelledEvents.map { xAt(it.time).coerceIn(44f, WIDTH - 44f) }.toMutableList()
-    val spacing = if (withAzanTimes) 86f else 69f
-    val shortTime = if (withAzanTimes) SimpleDateFormat("HH:mm", Locale.getDefault()).apply {
+    val spacing = if (besideClock) 86f else 77f
+    val shortTime = SimpleDateFormat("HH:mm", Locale.getDefault()).apply {
       this.timeZone = timeZone
-    } else null
+    }
     // Keep the labels legible even when adjacent prayers fall close together.
     for (index in 1 until positions.size) {
       positions[index] = maxOf(positions[index], positions[index - 1] + spacing)
@@ -171,9 +170,10 @@ internal object PrayerTimelineChart {
       paint.color = color
       canvas.drawCircle(x, y, if (isNext) 4.5f else 3f, paint)
       labels.color = color
-      canvas.drawText(if (withAzanTimes) shortLabels.getValue(event.name) else event.name,
-        labelX, horizon + 42f - if (withAzanTimes) 0f else 2f, labels)
-      if (shortTime != null) canvas.drawText(shortTime.format(Date(event.time)), labelX, horizon + 73f, labels)
+      labels.textSize = if (besideClock) 24f else 18f
+      canvas.drawText(if (besideClock) shortLabels.getValue(event.name) else event.name, labelX, horizon + 39f, labels)
+      labels.textSize = if (besideClock) 24f else 20f
+      canvas.drawText(shortTime.format(Date(event.time)), labelX, horizon + if (besideClock) 69f else 59f, labels)
     }
 
     paint.color = 0x448FE5B8

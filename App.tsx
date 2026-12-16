@@ -24,13 +24,15 @@ import {
   type ViewStyle,
 } from 'react-native';
 import * as Location from 'expo-location';
-import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
+import { setAudioModeAsync, useAudioPlayer, useAudioPlaylist, useAudioPlaylistStatus } from 'expo-audio';
+import { Asset } from 'expo-asset';
 import * as Notifications from 'expo-notifications';
 import { FontAwesome6, MaterialCommunityIcons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Slider from '@react-native-community/slider';
 import {
   calculationMethodsForLocation,
+  resolveCalculationMethod,
   countdown,
   dailyPrayers,
   defaultPrayerCalculationSettings,
@@ -39,10 +41,12 @@ import {
   type PrayerCalculationSettings,
 } from './src/prayers';
 import { acjuPrayerMinutes, acjuTimetableUrl } from './src/acju';
+import { refreshAcjuTimetables, restoreAcjuTimetables } from './src/acjuUpdates';
 import { loadPrayerCalculationSettings, savePrayerCalculationSettings } from './src/prayerCalculation';
 import { areaForAddress, clearLocation, loadSavedLocation, saveLocation, searchCityLocations, type SavedLocation } from './src/location';
 import {
   AZAN_PRESETS,
+  REMINDER_TONES,
   defaultAzanSettings,
   loadAzanSettings,
   saveAzanSettings,
@@ -55,24 +59,31 @@ import { AZAN_AUDIO_SOURCES } from './src/azanAudio';
 import { buildPrayerAlarmSchedule, getVibrationPattern } from './src/prayerAlarm';
 import {
   alarmOverAppsAccessAvailable,
+  allowsPrayerSound,
   canOpenAlarmOverApps,
   canUseFullScreenIntent,
   ensurePrayerAlarmChannels,
   formatPrayerHijriDate,
+  hasRecitationPlaybackService,
   prayerAlarmNativeAvailable,
+  previewReminderTone,
+  reminderTonesAvailable,
   requestAlarmOverAppsAccess,
   requestFullScreenIntentAccess,
   requestPrayerWidgetPin,
   requestPrayerCountdownWidgetPin,
   requestPrayerLiveClockWidgetPin,
   requestPrayerWeatherWidgetPin,
+  requestPrayerScheduleWidgetPin,
   replaceNativePrayerAlarmSchedule,
+  stopReminderTonePreview,
   updatePrayerWidget,
 } from './src/prayerAlarmNative';
 import { buildPrayerWidgetData } from './src/prayerWidget';
 import { loadThemePreference, saveThemePreference, type ThemeMode } from './src/theme';
 import { SplashScreen } from './src/SplashScreen';
 import QuranScreen from './src/quran/QuranScreen';
+import { playbackSources, setRecitationRate, type BackgroundAudioTrack, type SharedAudioStatus } from './src/quran/playback';
 import appConfig from './app.json';
 import {
   addCalendarDays,
@@ -104,7 +115,7 @@ Notifications.setNotificationHandler({
   },
 });
 
-const tabs = ['Prayers', 'Quran', 'Directions', 'Settings'] as const;
+const tabs = ['Prayers', 'Recite', 'Directions', 'Settings'] as const;
 const settingsSections = [
   { id: 'location', title: 'Location', icon: 'map-marker-radius-outline' },
   { id: 'azan', title: 'Azan preferences', icon: 'volume-high' },
@@ -241,6 +252,46 @@ function countryFlag(code?: string) {
   return String.fromCodePoint(...Array.from(countryCode, (letter) => 0x1f1e6 + letter.charCodeAt(0) - 65));
 }
 
+function formatAudioTime(seconds: number) {
+  const total = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function useFloatingTrack(track: BackgroundAudioTrack | null | undefined, reduceMotion: boolean) {
+  const [retainedTrack, setRetainedTrack] = useState<BackgroundAudioTrack>();
+  const progress = useRef(new Animated.Value(0)).current;
+  const visible = !!track;
+
+  useEffect(() => {
+    if (track) setRetainedTrack(track);
+  }, [track]);
+
+  useEffect(() => {
+    if (reduceMotion) {
+      progress.setValue(visible ? 1 : 0);
+      if (!visible) setRetainedTrack(undefined);
+      return;
+    }
+    const animation = Animated.timing(progress, {
+      toValue: visible ? 1 : 0,
+      duration: visible ? 240 : 180,
+      easing: visible ? Easing.out(Easing.cubic) : Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    });
+    animation.start(({ finished }) => {
+      if (finished && !visible) setRetainedTrack(undefined);
+    });
+    return () => animation.stop();
+  }, [progress, reduceMotion, visible]);
+
+  return {
+    track: track ?? retainedTrack,
+    motion: { opacity: progress, transform: [{ translateY: progress.interpolate({
+      inputRange: [0, 1], outputRange: [18, 0],
+    }) }] },
+  };
+}
+
 function Home() {
   const [tab, setTab] = useState<(typeof tabs)[number]>('Prayers');
   const [settingsSection, setSettingsSection] = useState<SettingsSection>();
@@ -249,24 +300,80 @@ function Home() {
   const [navigationHeight, setNavigationHeight] = useState(60);
   const [notices, setNotices] = useState<string[]>([]);
   const notice = notices[0];
+  const noticeProgress = useRef(new Animated.Value(0)).current;
+  const noticeDismissing = useRef(false);
+  const reduceNoticeMotion = useRef(false);
+  const [reduceMotion, setReduceMotion] = useState(false);
   const showNotice = useCallback((message: string) => {
     if (!message) return;
     setNotices((current) => current.includes(message) ? current : [...current, message]);
   }, []);
-  const dismissNotice = useCallback(() => setNotices((current) => current.slice(1)), []);
+
+  useEffect(() => {
+    let active = true;
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
+      reduceNoticeMotion.current = enabled;
+      setReduceMotion(enabled);
+    });
+    void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
+      if (active) {
+        reduceNoticeMotion.current = enabled;
+        setReduceMotion(enabled);
+      }
+    }).catch(() => {});
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, []);
+
+  const dismissNotice = useCallback(() => {
+    if (!notice || noticeDismissing.current) return;
+    noticeDismissing.current = true;
+    const removeNotice = () => {
+      setNotices((current) => current[0] === notice ? current.slice(1) : current);
+    };
+    if (reduceNoticeMotion.current) {
+      removeNotice();
+      return;
+    }
+    Animated.timing(noticeProgress, {
+      toValue: 0,
+      duration: 180,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished) removeNotice();
+    });
+  }, [notice, noticeProgress]);
 
   useEffect(() => {
     if (splashVisible || !notice) return;
+    noticeDismissing.current = false;
+    noticeProgress.setValue(reduceNoticeMotion.current ? 1 : 0);
+    if (!reduceNoticeMotion.current) {
+      Animated.timing(noticeProgress, {
+        toValue: 1,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
+    }
     if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(notice);
     const timer = setTimeout(dismissNotice, 4500);
-    return () => clearTimeout(timer);
-  }, [dismissNotice, notice, splashVisible]);
+    return () => {
+      clearTimeout(timer);
+      noticeProgress.stopAnimation();
+      noticeProgress.setValue(0);
+    };
+  }, [dismissNotice, notice, noticeProgress, splashVisible]);
   const [themeMode, setThemeMode] = useState<ThemeMode>('dark');
   const [themeLoaded, setThemeLoaded] = useState(false);
   const [position, setPosition] = useState<SavedLocation>();
   const [locationLoaded, setLocationLoaded] = useState(false);
   const [locating, setLocating] = useState(false);
   const locationRefreshInFlight = useRef(false);
+  const promptedForLocationServices = useRef(false);
   const [exactAlarmAllowed, setExactAlarmAllowed] = useState(false);
   const [fullScreenAlarmAllowed, setFullScreenAlarmAllowed] = useState(true);
   const [alarmOverAppsAllowed, setAlarmOverAppsAllowed] = useState(false);
@@ -309,6 +416,9 @@ function Home() {
     defaultPrayerCalculationSettings,
   );
   const [calculationLoaded, setCalculationLoaded] = useState(false);
+  const alarmUpdates = useRef(Promise.resolve());
+  const [acjuReady, setAcjuReady] = useState(false);
+  const [acjuRevision, setAcjuRevision] = useState(0);
   const [selectedPrayer, setSelectedPrayer] = useState<PrayerKey>('Fajr');
   const [selectedDate, setSelectedDate] = useState(() => startOfDay(new Date()));
   const [calendarMonth, setCalendarMonth] = useState(() => startOfDay(new Date()));
@@ -317,6 +427,65 @@ function Home() {
   const colors = themePalettes[themeMode];
   const styles = useMemo(() => createStyles(themeMode), [themeMode]);
   const azanPlayer = useAudioPlayer(null);
+  const [playbackQueue, setPlaybackQueue] = useState<BackgroundAudioTrack | null>(null);
+  const sources = useMemo(() => playbackSources(playbackQueue), [playbackQueue]);
+  const globalAudioPlayer = useAudioPlaylist({ sources, updateInterval: 50 });
+  const globalAudioStatus: SharedAudioStatus = useAudioPlaylistStatus(globalAudioPlayer);
+  const audioLoading = !globalAudioStatus.error && (!globalAudioStatus.isLoaded || globalAudioStatus.isBuffering);
+  const playbackRevision = useRef(0);
+  const mediaControlsPlayer = useRef<string | undefined>(undefined);
+  const playbackBuildNoticeShown = useRef(false);
+  const startedPlaylist = useRef<string | undefined>(undefined);
+  const currentAyah = startedPlaylist.current === globalAudioPlayer.id && globalAudioStatus.id === globalAudioPlayer.id
+    ? globalAudioStatus.currentIndex + 1
+    : playbackQueue?.ayah ?? 1;
+  const backgroundTrack = useMemo(() => playbackQueue?.surah !== undefined
+    ? { ...playbackQueue, ayah: currentAyah, title: `${playbackQueue.surahName ?? 'Surah'} · Ayah ${currentAyah}` }
+    : playbackQueue, [currentAyah, playbackQueue]);
+  const [selectedAudio, setSelectedAudio] = useState<BackgroundAudioTrack>();
+  const [playerHeight, setPlayerHeight] = useState(0);
+  const activePlayerTrack = backgroundTrack ?? (tab === 'Recite' ? selectedAudio : undefined);
+  const switchTarget = backgroundTrack && tab === 'Recite' && selectedAudio &&
+    (selectedAudio.surah !== undefined ? selectedAudio.surah !== backgroundTrack.surah : selectedAudio.duaId !== backgroundTrack.duaId)
+    ? selectedAudio : undefined;
+  const { track: playerTrack, motion: playerMotion } = useFloatingTrack(activePlayerTrack, reduceMotion);
+  const { track: switchTrack, motion: switchMotion } = useFloatingTrack(switchTarget, reduceMotion);
+  const [switchHeight, setSwitchHeight] = useState(0);
+  const [seekPosition, setSeekPosition] = useState<number>();
+  const seeking = useRef(false);
+  const seekRequest = useRef(0);
+  useEffect(() => {
+    seekRequest.current += 1;
+    seeking.current = false;
+    setSeekPosition(undefined);
+  }, [currentAyah, globalAudioPlayer.id]);
+  const [playerOptionsOpen, setPlayerOptionsOpen] = useState(false);
+  const playerOptionsProgress = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reduceMotion) {
+      playerOptionsProgress.setValue(playerOptionsOpen ? 1 : 0);
+      return;
+    }
+    const animation = Animated.timing(playerOptionsProgress, {
+      toValue: playerOptionsOpen ? 1 : 0,
+      duration: 110,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+      isInteraction: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [playerOptionsOpen, playerOptionsProgress, reduceMotion]);
+  const playerLoading = !!backgroundTrack && audioLoading;
+  const playerPlaying = !!backgroundTrack && globalAudioStatus.playing;
+  const [openAudioTarget, setOpenAudioTarget] = useState<
+    | { kind: 'surah'; surah: number; ayah: number; offset?: number; autoplay?: boolean; nonce: number }
+    | { kind: 'dua'; duaId: string; offset?: number; autoplay?: boolean; nonce: number }
+    | undefined
+  >(undefined);
+  const consumeAudioTarget = useCallback((nonce: number) => {
+    setOpenAudioTarget((current) => current?.nonce === nonce ? undefined : current);
+  }, []);
   const notificationPermissionRequested = useRef(false);
   const notificationPermissionRequest = useRef<ReturnType<typeof Notifications.requestPermissionsAsync> | null>(null);
   const activeAzanPreview = useRef<{ prayer: PrayerKey; presetId: AzanPresetId } | null>(null);
@@ -329,7 +498,7 @@ function Home() {
   const previousThemeMode = useRef(themeMode);
   const tabSelectionProgress = useRef({
     Prayers: new Animated.Value(1),
-    Quran: new Animated.Value(0),
+    Recite: new Animated.Value(0),
     Directions: new Animated.Value(0),
     Settings: new Animated.Value(0),
   }).current;
@@ -361,9 +530,28 @@ function Home() {
   );
   const qiblaPosition = physicalLocation ?? position;
   const availableCalculationMethods = useMemo(() => calculationMethodsForLocation(position), [position]);
-  const selectedCalculationMethod = availableCalculationMethods.find(({ id }) => id === calculationSettings.calculationMethod)
+  const effectiveCalculationMethod = resolveCalculationMethod(position, calculationSettings.calculationMethod);
+  const selectedCalculationMethod = availableCalculationMethods.find(({ id }) => id === effectiveCalculationMethod)
     ?? availableCalculationMethods[0];
   const calculationMethodLabel = selectedCalculationMethod.label;
+
+  useEffect(() => {
+    let active = true;
+    void restoreAcjuTimetables().catch(() => {}).finally(() => {
+      if (active) {
+        setAcjuRevision((revision) => revision + 1);
+        setAcjuReady(true);
+      }
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!acjuReady || !foreground || !calculationLoaded || effectiveCalculationMethod !== 'ACJU') return;
+    void refreshAcjuTimetables().then((changed) => {
+      if (changed) setAcjuRevision((revision) => revision + 1);
+    });
+  }, [acjuReady, calculationLoaded, effectiveCalculationMethod, foreground]);
   const qiblaLocationLabel = physicalLocation
     ? 'Current device location'
     : position
@@ -399,7 +587,7 @@ function Home() {
     ]);
     transition.start();
     return () => transition.stop();
-  }, [screenOffset, screenOpacity, tab, themeMode]);
+  }, [screenOffset, screenOpacity, tab, settingsSection, themeMode]);
 
   useEffect(() => {
     const transition = Animated.parallel(tabs.map((item) => Animated.spring(
@@ -570,7 +758,7 @@ function Home() {
   }, []);
 
   useEffect(() => {
-    if (!locationLoaded || !calculationLoaded || Platform.OS !== 'android' || !prayerAlarmNativeAvailable) return;
+    if (!acjuReady || !locationLoaded || !calculationLoaded || Platform.OS !== 'android' || !prayerAlarmNativeAvailable) return;
     let active = true;
 
     void updatePrayerWidget(buildPrayerWidgetData(
@@ -597,20 +785,21 @@ function Home() {
       active = false;
       if (pinPromptTimer) clearTimeout(pinPromptTimer);
     };
-  }, [calculationLoaded, calculationSettings, foreground, locationLoaded, position]);
+  }, [acjuReady, acjuRevision, calculationLoaded, calculationSettings, foreground, locationLoaded, position]);
 
   useEffect(() => {
-    if (!foreground || !azanLoaded || !calculationLoaded || !locationLoaded) return;
+    if (!acjuReady || !foreground || !azanLoaded || !calculationLoaded || !locationLoaded) return;
     let active = true;
 
     async function reconcilePrayerAlarms() {
+      if (!active) return;
       try {
-        const events = position
+        const eventsFor = (days: number) => position
           ? buildPrayerAlarmSchedule(
               position,
               azanSettings,
               new Date(),
-              Platform.OS === 'ios' ? 6 : 30,
+              days,
               calculationSettings,
             )
           : [];
@@ -621,6 +810,7 @@ function Home() {
 
         if (!position) {
           if (prayerAlarmNativeAvailable) await replaceNativePrayerAlarmSchedule([]);
+          if (!active) return;
           await replaceExpoPrayerAlarms([]);
           if (active) showNotice('Set a location to schedule prayer alerts.');
           return;
@@ -634,7 +824,7 @@ function Home() {
             if (active) showNotice('Allow notifications to receive prayer reminders and prayer-time alerts.');
             return;
           }
-          await replaceExpoPrayerAlarms(events);
+          await replaceExpoPrayerAlarms(eventsFor(6));
           if (active) showNotice('iPhone prayer alerts are scheduled for the next six days.');
           return;
         }
@@ -643,6 +833,7 @@ function Home() {
         if (!active) return;
         if (!notificationPermission.granted) {
           if (prayerAlarmNativeAvailable) await replaceNativePrayerAlarmSchedule([]);
+          if (!active) return;
           await replaceExpoPrayerAlarms([]);
           if (active) showNotice('Allow notifications to receive prayer reminders and prayer-time alerts.');
           return;
@@ -650,7 +841,7 @@ function Home() {
 
         if (!prayerAlarmNativeAvailable) {
           setExactAlarmAllowed(false);
-          await replaceExpoPrayerAlarms(events);
+          await replaceExpoPrayerAlarms(eventsFor(30));
           if (active) {
             showNotice('Expo Go can show prayer alerts; automatic Azan playback and custom vibration require an Android development build.');
           }
@@ -662,7 +853,8 @@ function Home() {
         setExactAlarmAllowed(exactAlarmPermission.granted);
         if (!exactAlarmPermission.granted) {
           await replaceNativePrayerAlarmSchedule([]);
-          await replaceExpoPrayerAlarms(events);
+          if (!active) return;
+          await replaceExpoPrayerAlarms(eventsFor(30));
           if (active) {
             showNotice('Allow exact alarms in Settings for on-time Azan playback. Notifications may be delayed until then.');
           }
@@ -670,7 +862,8 @@ function Home() {
         }
 
         await replaceExpoPrayerAlarms([]);
-        await replaceNativePrayerAlarmSchedule(events);
+        if (!active) return;
+        await replaceNativePrayerAlarmSchedule(eventsFor(366));
       } catch (error) {
         console.error('Failed to schedule prayer reminders and Azan alerts.', error);
         if (active) showNotice('Prayer alerts could not be scheduled. Check notification and exact-alarm access.');
@@ -678,13 +871,14 @@ function Home() {
     }
 
     const timer = setTimeout(() => {
-      void reconcilePrayerAlarms();
+      alarmUpdates.current = alarmUpdates.current.then(reconcilePrayerAlarms);
     }, 500);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [azanLoaded, azanSettings, calculationLoaded, calculationSettings, exactAlarmAllowed, foreground, locationLoaded, position]);
+  }, [acjuReady, acjuRevision, azanLoaded, azanSettings, calculationLoaded, calculationSettings, exactAlarmAllowed,
+    foreground, locationLoaded, position]);
 
   useEffect(() => {
     if (Platform.OS !== 'android' || !foreground || !prayerAlarmNativeAvailable) return;
@@ -780,10 +974,10 @@ function Home() {
   useEffect(() => {
     let active = true;
     setAudioModeAsync({
-      playsInSilentMode: true,
-      interruptionMode: 'mixWithOthers',
+      playsInSilentMode: false,
+      interruptionMode: 'doNotMix',
       allowsRecording: false,
-      shouldPlayInBackground: false,
+      shouldPlayInBackground: true,
     }).catch((error: unknown) => {
       console.error('Failed to initialize Azan preview audio mode.', error);
       if (active) showNotice('Azan previews could not be initialized on this device.');
@@ -842,7 +1036,7 @@ function Home() {
     });
     if (physicalLocation) {
       Location.watchPositionAsync(
-        { accuracy: Location.Accuracy.Balanced, distanceInterval: 25, timeInterval: 15000 },
+        { accuracy: Location.Accuracy.Balanced, distanceInterval: 25, timeInterval: 15000, mayShowUserSettingsDialog: false },
         ({ coords }) => {
           if (active) setPhysicalLocation({ latitude: coords.latitude, longitude: coords.longitude });
         },
@@ -860,6 +1054,27 @@ function Home() {
       positionSubscription?.remove();
     };
   }, [tab, position, physicalLocation !== undefined, foreground]);
+
+  async function ensureDeviceLocationEnabled(interactive: boolean, message: string) {
+    if (await Location.hasServicesEnabledAsync()) {
+      promptedForLocationServices.current = false;
+      return true;
+    }
+
+    const shouldPrompt = interactive || !promptedForLocationServices.current;
+    if (!shouldPrompt) return false;
+    promptedForLocationServices.current = true;
+    if (Platform.OS === 'android') {
+      try {
+        await Location.enableNetworkProviderAsync();
+        if (await Location.hasServicesEnabledAsync()) return true;
+      } catch {
+        // The system can decline the request or lack a location settings dialog.
+      }
+    }
+    showNotice(message);
+    return false;
+  }
 
   async function useDeviceLocation(interactive: boolean) {
     if (locationRefreshInFlight.current) return;
@@ -882,12 +1097,9 @@ function Home() {
       if (keepManualPlace) {
         updated = saved;
       } else {
-        if (!(await Location.hasServicesEnabledAsync())) {
-          if (interactive) showNotice('Turn on location services and try again.');
-          return;
-        }
+        if (!(await ensureDeviceLocationEnabled(interactive, 'Turn on location services to update prayer times.'))) return;
         const { coords } = await withLocationTimeout(
-          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
+          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High, mayShowUserSettingsDialog: false }),
           12_000,
         );
         updated = {
@@ -938,11 +1150,11 @@ function Home() {
         showNotice('Allow location access to use your current position for Qibla.');
         return;
       }
-      if (!(await Location.hasServicesEnabledAsync())) {
-        showNotice('Turn on location services to find Qibla from your current position.');
-        return;
-      }
-      const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+      if (!(await ensureDeviceLocationEnabled(true, 'Turn on location services to find Qibla from your current position.'))) return;
+      const { coords } = await withLocationTimeout(
+        Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High, mayShowUserSettingsDialog: false }),
+        12_000,
+      );
       setPhysicalLocation({ latitude: coords.latitude, longitude: coords.longitude });
       showNotice('Qibla is using your current device location.');
     } catch (error) {
@@ -1170,6 +1382,9 @@ function Home() {
   }
 
   function stopAzanPreview() {
+    void stopReminderTonePreview().catch((error: unknown) => {
+      console.error('Failed to stop reminder tone preview.', error);
+    });
     if (!activeAzanPreview.current) return;
     activeAzanPreview.current = null;
     azanPlayer.pause();
@@ -1177,7 +1392,8 @@ function Home() {
 
   function playAzanPreview(prayer: PrayerKey, presetId: AzanPresetId, volume: number) {
     try {
-      azanPlayer.pause();
+      stopAzanPreview();
+      if (!allowsPrayerSound()) return;
       azanPlayer.replace(AZAN_AUDIO_SOURCES[presetId]);
       azanPlayer.volume = volume / 100;
       activeAzanPreview.current = { prayer, presetId };
@@ -1248,7 +1464,7 @@ function Home() {
   const selectedAzanPreset = AZAN_PRESETS.find((preset) => preset.id === selectedAzanSetting.presetId) ?? AZAN_PRESETS[0];
   const selectedPrayers = useMemo(() => position
     ? dailyPrayers(position, selectedDate, calculationSettings)
-    : [], [calculationSettings, position, selectedDate, selectedYear, selectedMonth, selectedDay]);
+    : [], [acjuRevision, calculationSettings, position, selectedDate, selectedYear, selectedMonth, selectedDay]);
   const currentPrayerDays = useMemo(() => {
     if (!position) return [];
     const today = position.timeZoneId ? dateInTimeZone(now, position.timeZoneId) : startOfDay(now);
@@ -1257,7 +1473,7 @@ function Home() {
       dailyPrayers(position, today, calculationSettings),
       dailyPrayers(position, addCalendarDays(today, 1), calculationSettings),
     ];
-  }, [calculationSettings, position, locationTodayKey]);
+  }, [acjuRevision, calculationSettings, position, locationTodayKey]);
   const prayerSchedule = currentPrayerDays.flat().filter((prayer) => prayer.hasAzan);
   const upcomingPrayer = prayerSchedule.find((prayer) => prayer.time > now);
   const previousPrayer = prayerSchedule.reduce<
@@ -1357,10 +1573,14 @@ function Home() {
   const locationFlag = countryFlag(position?.countryCode);
   const prayerLocationName = position ? position.placeName || position.country || 'Saved location' : 'Set location';
   const settingsSummaries: Record<SettingsSection, string> = {
-    location: position ? prayerLocationName : 'Use GPS, search for a city, or enter coordinates',
-    azan: 'Alerts, reciters, reminders, and vibration',
+    location: position
+      ? [prayerLocationName, position.country !== prayerLocationName ? position.country : undefined].filter(Boolean).join(', ')
+      : 'Use GPS, search for a city, or enter coordinates',
+    azan: azanLoaded
+      ? `${enabledAzanCount} of ${prayerOptions.length} prayer alerts enabled · Sounds and reminders`
+      : 'Sounds, reminders, and vibration',
     calculation: `${calculationMethodLabel} · ${calculationSettings.asrMethod === 'hanafi' ? 'Hanafi' : 'Standard'} Asr`,
-    widgets: 'Prayer curves, countdown, clock, and weather',
+    widgets: 'Prayer schedule, curves, countdown, clock, and weather',
     about: `Version ${appConfig.expo.version} · Developer and privacy`,
   };
   const prayerLocationSubtitle = [position?.area, position?.country]
@@ -1405,13 +1625,14 @@ function Home() {
     </>
   ) : null;
 
-  const requestHomeWidget = (type: 'curve' | 'countdown' | 'clock' | 'weather') => {
+  const requestHomeWidget = (type: 'schedule' | 'curve' | 'countdown' | 'clock' | 'weather') => {
     if (!prayerAlarmNativeAvailable) {
       showNotice('Install the Android development build to add a home-screen widget.');
       return;
     }
     try {
       const widgets = {
+        schedule: { title: 'Prayer Schedule', pin: requestPrayerScheduleWidgetPin },
         curve: { title: 'Prayer Day Curve', pin: () => requestPrayerWidgetPin(false) },
         countdown: { title: 'Prayer Countdown', pin: () => requestPrayerCountdownWidgetPin(false) },
         clock: { title: 'Prayer Clock & Curve', pin: requestPrayerLiveClockWidgetPin },
@@ -1468,6 +1689,144 @@ function Home() {
     </>
   );
 
+  const stopBackgroundAudio = useCallback(() => {
+    playbackRevision.current += 1;
+    globalAudioPlayer.pause();
+    if (mediaControlsPlayer.current === globalAudioPlayer.id) {
+      mediaControlsPlayer.current = undefined;
+      globalAudioPlayer.clearLockScreenControls();
+    }
+    setPlayerOptionsOpen(false);
+    setPlaybackQueue(null);
+  }, [globalAudioPlayer]);
+
+  const playSharedAudio = useCallback((track: BackgroundAudioTrack) => {
+    const sameSurah = track.surah !== undefined && playbackQueue?.surah === track.surah;
+    const sameDua = track.duaId !== undefined && playbackQueue?.duaId === track.duaId;
+    if ((!sameSurah && !sameDua) || globalAudioPlayer.trackCount === 0 || globalAudioStatus.error) {
+      if (playbackQueue) stopBackgroundAudio();
+      setPlaybackQueue(track);
+      return;
+    }
+
+    const revision = ++playbackRevision.current;
+    globalAudioPlayer.loop = track.repeat ? 'single' : 'none';
+    setRecitationRate(globalAudioPlayer, track.rate ?? 1);
+    if (track.ayah !== undefined) globalAudioPlayer.skipTo(track.ayah - 1);
+    void globalAudioPlayer.seekTo(track.currentTime ?? 0).then(() => {
+      if (playbackRevision.current === revision) globalAudioPlayer.play();
+    }).catch(() => showNotice('Recitation could not play. Tap Play to try again.'));
+  }, [globalAudioPlayer, globalAudioStatus.error, playbackQueue, showNotice, stopBackgroundAudio]);
+
+  useEffect(() => {
+    if (!playbackQueue || sources.length === 0) return;
+    const revision = ++playbackRevision.current;
+    let active = true;
+    const isSurah = playbackQueue.surah !== undefined;
+    const metadata = {
+      title: playbackQueue.surahName ?? playbackQueue.title,
+      artist: isSurah ? 'Mishary Rashid Alafasy' : 'Muhammad Jumah',
+      albumTitle: isSurah ? 'M3 Muslim · Quran' : 'M3 Muslim · Duas',
+    };
+    const nativeControls = Platform.OS === 'ios'
+      || (Platform.OS === 'android' && hasRecitationPlaybackService());
+    let foregroundSubscription: ReturnType<typeof AppState.addEventListener> | undefined;
+    function enableMediaControls() {
+      if (!active) return;
+      try {
+        globalAudioPlayer.setActiveForLockScreen(true, metadata, {
+          showPreviousTrack: isSurah,
+          showNextTrack: isSurah,
+          showSeekBackward: !isSurah,
+          showSeekForward: !isSurah,
+        });
+        mediaControlsPlayer.current = globalAudioPlayer.id;
+      } catch (error) {
+        console.warn('Could not activate lock-screen media controls.', error);
+        showNotice('Lock-screen controls are unavailable. You can still listen in the app.');
+        return;
+      }
+      const appIcon = Asset.fromModule(require('./assets/m3-muslim-app-icon.png'));
+      // Android media notifications need a file URL even when React Native can render the resource by name.
+      const artwork = appIcon.uri.includes(':') ? appIcon : Asset.fromURI(appIcon.uri);
+      void artwork.downloadAsync().then(({ localUri }) => {
+        if (localUri && active && mediaControlsPlayer.current === globalAudioPlayer.id) {
+          globalAudioPlayer.updateLockScreenMetadata({ ...metadata, artworkUrl: localUri });
+        }
+      }).catch(() => {});
+    }
+    if (nativeControls && AppState.currentState === 'active') {
+      enableMediaControls();
+    } else if (nativeControls) {
+      foregroundSubscription = AppState.addEventListener('change', (state) => {
+        if (state !== 'active') return;
+        foregroundSubscription?.remove();
+        foregroundSubscription = undefined;
+        enableMediaControls();
+      });
+    } else if (Platform.OS === 'android' && !playbackBuildNoticeShown.current) {
+      playbackBuildNoticeShown.current = true;
+      showNotice('Install the latest M3 Muslim Android build for background and lock-screen playback.');
+    }
+
+    globalAudioPlayer.loop = playbackQueue.repeat ? 'single' : 'none';
+    setRecitationRate(globalAudioPlayer, playbackQueue.rate ?? 1);
+    if (playbackQueue.ayah && playbackQueue.ayah > 1) globalAudioPlayer.skipTo(playbackQueue.ayah - 1);
+    startedPlaylist.current = globalAudioPlayer.id;
+    const start = playbackQueue.currentTime
+      ? globalAudioPlayer.seekTo(playbackQueue.currentTime)
+      : Promise.resolve();
+    void start.then(() => {
+      if (playbackRevision.current === revision) globalAudioPlayer.play();
+    }).catch(() => showNotice('Recitation could not play. Tap Play to try again.'));
+    return () => {
+      active = false;
+      foregroundSubscription?.remove();
+    };
+  }, [globalAudioPlayer, playbackQueue, showNotice, sources.length]);
+
+  useEffect(() => {
+    if (!playbackQueue || mediaControlsPlayer.current !== globalAudioPlayer.id) return;
+    if (!globalAudioStatus.isLoaded || globalAudioStatus.duration <= 0) return;
+
+    const isSurah = playbackQueue.surah !== undefined;
+
+    const currentAyah = isSurah && globalAudioStatus.currentIndex !== undefined
+      ? globalAudioStatus.currentIndex + 1
+      : playbackQueue.ayah;
+
+    const title = isSurah && playbackQueue.surahName && currentAyah
+      ? `${playbackQueue.surahName} · Ayah ${currentAyah}`
+      : (playbackQueue.surahName ?? playbackQueue.title);
+
+    try {
+      globalAudioPlayer.updateLockScreenMetadata({
+        title,
+        artist: isSurah ? 'Mishary Rashid Alafasy' : 'Muhammad Jumah',
+        albumTitle: isSurah ? 'M3 Muslim · Quran' : 'M3 Muslim · Duas',
+      });
+    } catch (error) {
+      console.error('Failed to update lock screen metadata:', error);
+    }
+  }, [
+    globalAudioPlayer,
+    globalAudioStatus.currentIndex,
+    globalAudioStatus.duration,
+    globalAudioStatus.isLoaded,
+    playbackQueue
+  ]);
+
+  useEffect(() => {
+    if (!playbackQueue || globalAudioStatus.id !== globalAudioPlayer.id) return;
+    if (globalAudioStatus.error) {
+      showNotice('Recitation could not play. Tap Play to try again.');
+      stopBackgroundAudio();
+    } else if (globalAudioStatus.didJustFinish) {
+      stopBackgroundAudio();
+    }
+  }, [globalAudioPlayer.id, globalAudioStatus.didJustFinish, globalAudioStatus.error, globalAudioStatus.id,
+    playbackQueue, showNotice, stopBackgroundAudio]);
+
   const navigationVisible = tab !== 'Settings' || !settingsKeyboardVisible;
   const navigationClearance = navigationVisible ? navigationHeight + FLOATING_NAV_GAP * 2 : 0;
   const screenTransitionStyle = {
@@ -1476,7 +1835,9 @@ function Home() {
   };
 
   return (
-    <View style={styles.appRoot}>
+    <View style={styles.appRoot} onTouchStart={() => {
+      if (playerOptionsOpen) setPlayerOptionsOpen(false);
+    }}>
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, pageGradients.dark]} />
       <Animated.View
         pointerEvents="none"
@@ -1487,17 +1848,30 @@ function Home() {
         onTouchStart={stopAzanPreview}
       >
         <StatusBar barStyle={splashVisible || themeMode === 'dark' ? 'light-content' : 'dark-content'} />
-      {tab === 'Quran' ? (
+      {tab === 'Recite' ? (
         <Animated.View style={[styles.screenMotion, screenTransitionStyle]}>
-          <QuranScreen theme={themeMode} accentColor={colors.accent} bottomClearance={navigationClearance}
+          <QuranScreen theme={themeMode} accentColor={colors.accent} reduceMotion={reduceMotion}
+            bottomClearance={navigationClearance + (playerTrack ? playerHeight + 12 : 0) + (switchTrack ? switchHeight + 8 : 0)}
             cardColors={styles.card} onNotice={showNotice}
+            backgroundTrack={backgroundTrack ? {
+              surah: backgroundTrack.surah,
+              ayah: backgroundTrack.ayah,
+              duaId: backgroundTrack.duaId,
+            } : undefined}
+            sharedAudio={{
+              status: globalAudioStatus,
+              playTrack: playSharedAudio,
+            }}
+            openAudioTarget={openAudioTarget}
+            onAudioTargetConsumed={consumeAudioTarget}
+            onSelectedAudio={setSelectedAudio}
             header={<View style={styles.quranBrandHeader}>{brandHeader}</View>} />
         </Animated.View>
       ) : (
       <Animated.ScrollView
         ref={screenScroll}
         style={[styles.screenMotion, screenTransitionStyle]}
-        contentContainerStyle={[styles.content, { paddingBottom: 28 + navigationClearance }]}
+        contentContainerStyle={[styles.content, { paddingBottom: 28 + navigationClearance + (playerTrack ? playerHeight + 12 : 0) }]}
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios' && tab === 'Settings'}
         onLayout={revealCitySearch}
         onScroll={(event) => { screenScrollY.current = event.nativeEvent.contentOffset.y; }}
@@ -1558,17 +1932,29 @@ function Home() {
         {tab === 'Settings' && (
           <View style={styles.settingsPanel}>
             {!settingsSection && (
-              <View style={[styles.card, styles.settingsMenu]}>
-                {settingsSections.map(({ id, title, icon }, index) => (
-                  <Pressable key={id} accessibilityRole="button"
+              <View style={styles.settingsMenu}>
+                {settingsSections.map(({ id, title, icon }) => (
+                  <Pressable
+                    key={id}
+                    accessibilityRole="button"
                     onPress={() => openSettingsSection(id)}
-                    style={[styles.settingsMenuRow, index > 0 && styles.settingsMenuDivider]}>
-                    <View style={styles.sectionIcon}>
-                      <MaterialCommunityIcons accessible={false} name={icon} size={20} color={colors.accent} />
+                    style={({ pressed }) => [
+                      styles.card,
+                      styles.settingsMenuRow,
+                      id === 'location' && styles.settingsMenuLocation,
+                      pressed && styles.settingsMenuPressed,
+                    ]}
+                  >
+                    <View style={styles.settingsMenuIcon} accessible={false}>
+                      {id === 'location' && locationFlag ? (
+                        <Text style={styles.settingsMenuFlag}>{locationFlag}</Text>
+                      ) : (
+                        <MaterialCommunityIcons name={icon} size={24} color={colors.accent} />
+                      )}
                     </View>
-                    <View style={styles.sectionTitleBlock}>
-                      <Text style={styles.label}>{title}</Text>
-                      <Text style={styles.sectionDescription}>{settingsSummaries[id]}</Text>
+                    <View style={styles.settingsMenuCopy}>
+                      <Text style={styles.settingsMenuTitle}>{title}</Text>
+                      <Text style={styles.settingsMenuSummary}>{settingsSummaries[id]}</Text>
                     </View>
                     <MaterialCommunityIcons accessible={false} name="chevron-right" size={21} color={colors.iconMuted} />
                   </Pressable>
@@ -1889,7 +2275,7 @@ function Home() {
                   <View style={styles.prayerAlertSettings}>
                     <View style={styles.reminderSettingRow}>
                       <View style={styles.reminderCopy}>
-                        <Text style={styles.fieldSectionTitle}>Reminder before Azan</Text>
+                        <Text style={styles.fieldSectionTitle}>Advance notice</Text>
                         <Text style={styles.sectionDescription}>Send an advance reminder for this prayer.</Text>
                       </View>
                       <Switch
@@ -1905,19 +2291,75 @@ function Home() {
                       />
                     </View>
                     {selectedAzanSetting.reminderEnabled && (
-                      <View style={styles.reminderTimeRow}>
-                        <Text style={styles.sectionDescription}>Advance notice</Text>
-                        <MinuteStepper
-                          key={selectedPrayer}
-                          label={`${selectedPrayer} advance notice`}
-                          value={selectedAzanSetting.reminderMinutesBefore}
-                          min={1}
-                          max={60}
-                          onChange={(reminderMinutesBefore) => updateAzanSetting(selectedPrayer, { reminderMinutesBefore })}
-                          styles={styles}
-                          accent={colors.accent}
-                          themeMode={themeMode}
-                        />
+                      <View style={styles.advanceNoticeSettings}>
+                        <View style={styles.advanceNoticeTimeRow}>
+                          <Text
+                            style={[styles.sectionDescription, styles.advanceNoticeTimeLabel]}
+                            numberOfLines={2}
+                            adjustsFontSizeToFit
+                          >
+                            {'Minutes\nbefore prayer'}
+                          </Text>
+                          <MinuteStepper
+                            key={selectedPrayer}
+                            label={`${selectedPrayer} advance notice`}
+                            value={selectedAzanSetting.reminderMinutesBefore}
+                            min={1}
+                            max={60}
+                            onChange={(reminderMinutesBefore) => updateAzanSetting(selectedPrayer, { reminderMinutesBefore })}
+                            styles={styles}
+                            accent={colors.accent}
+                            themeMode={themeMode}
+                          />
+                        </View>
+                        {Platform.OS === 'android' && (
+                          <View style={styles.reminderToneSettings}>
+                            <Text style={styles.fieldSectionTitle}>Reminder tone</Text>
+                            <View style={styles.reminderToneList}>
+                              {REMINDER_TONES.map((tone) => {
+                                const selected = selectedAzanSetting.reminderTone === tone.id;
+                                return (
+                                  <Pressable
+                                    key={tone.id}
+                                    accessibilityRole="radio"
+                                    accessibilityState={{ checked: selected }}
+                                    onPress={() => {
+                                      updateAzanSetting(selectedPrayer, { reminderTone: tone.id });
+                                      if (!reminderTonesAvailable) return;
+                                      void previewReminderTone(tone.id, selectedAzanSetting.reminderVolume).catch((error: unknown) => {
+                                        console.error('Failed to preview reminder tone.', error);
+                                        showNotice('The reminder tone preview could not play.');
+                                      });
+                                    }}
+                                    style={[styles.vibrationPattern, styles.reminderToneOption, selected && styles.vibrationPatternSelected]}
+                                  >
+                                    <Text style={[styles.vibrationPatternText, selected && styles.vibrationPatternTextSelected]}>{tone.name}</Text>
+                                  </Pressable>
+                                );
+                              })}
+                            </View>
+                            <View style={styles.volumeHeading}>
+                              <Text style={styles.sectionDescription}>Reminder volume</Text>
+                              <Text style={styles.volumeValue}>{selectedAzanSetting.reminderVolume}%</Text>
+                            </View>
+                            <Slider
+                              value={selectedAzanSetting.reminderVolume}
+                              minimumValue={0}
+                              maximumValue={100}
+                              step={1}
+                              minimumTrackTintColor={colors.accent}
+                              maximumTrackTintColor={themeMode === 'dark' ? '#3A4740' : '#b7cabc'}
+                              thumbTintColor={colors.accent}
+                              accessibilityLabel={`${selectedPrayer} reminder volume`}
+                              onValueChange={(reminderVolume) => updateAzanSetting(selectedPrayer, { reminderVolume })}
+                            />
+                            {!reminderTonesAvailable && (
+                              <Text style={styles.sectionDescription}>
+                                Install the latest M3 Muslim Android build to hear custom reminder tones.
+                              </Text>
+                            )}
+                          </View>
+                        )}
                       </View>
                     )}
                     <View style={styles.vibrationSettingRow}>
@@ -2002,8 +2444,10 @@ function Home() {
                 </Pressable>
                 {calculationMethodsExpanded && (
                   <View style={styles.dropdown}>
-                    {availableCalculationMethods.map((method, index) => {
-                      const checked = selectedCalculationMethod.id === method.id;
+                    {([...availableCalculationMethods.slice(0, 1),
+                      { id: 'automatic', label: 'Automatic by location' } as const,
+                      ...availableCalculationMethods.slice(1)]).map((method, index) => {
+                      const checked = calculationSettings.calculationMethod === method.id;
                       return (
                         <Pressable
                           accessibilityRole="radio"
@@ -2050,8 +2494,8 @@ function Home() {
                 </View>
                 <Text style={styles.fieldSectionTitle}>Prayer time adjustments</Text>
                 {prayerOptions.map((prayer) => (
-                  <View key={prayer} style={styles.reminderSettingRow}>
-                    <Text style={styles.fieldSectionTitle}>{prayer}</Text>
+                  <View key={prayer} style={styles.reminderTimeRow}>
+                    <Text style={[styles.fieldSectionTitle, styles.minuteRowLabel]}>{prayer}</Text>
                     <MinuteStepper
                       label={`${prayer} time adjustment`}
                       value={calculationSettings.adjustments[prayer]}
@@ -2078,10 +2522,14 @@ function Home() {
                   <View style={styles.sectionTitleBlock}>
                     <Text style={styles.label}>Home-screen widgets</Text>
                     <Text style={styles.sectionDescription}>
-                      Add a prayer curve, countdown, or clock with local weather.
+                      Add a prayer schedule, curve, countdown, or clock with local weather.
                     </Text>
                   </View>
                 </View>
+                <Pressable accessibilityRole="button" onPress={() => requestHomeWidget('schedule')} style={styles.widgetAddButton}>
+                  <Text style={styles.widgetAddButtonText}>Add 2×2 prayer schedule</Text>
+                  <MaterialCommunityIcons name="arrow-top-right" size={17} color="#fff" />
+                </Pressable>
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => requestHomeWidget('curve')}
@@ -2118,51 +2566,78 @@ function Home() {
               </View>
             )}
             {settingsSection === 'about' && (
-              <View style={styles.card}>
-                <View style={styles.sectionHeading}>
-                  <View style={styles.sectionIcon}>
-                    <MaterialCommunityIcons name="information-outline" size={20} color={colors.accent} />
-                  </View>
-                  <View style={styles.sectionTitleBlock}>
-                    <Text style={styles.label}>App details</Text>
-                  </View>
-                </View>
-                <View style={styles.aboutAppHeader}>
+              <View style={styles.aboutPage}>
+                <View style={[styles.card, styles.aboutAppHeader]}>
                   <Image
                     source={require('./assets/m3-muslim-app-icon.png')}
-                    style={{ width: 46, height: 46, borderRadius: 13 }}
+                    style={{ width: 56, height: 56, borderRadius: 16 }}
                     accessible={false}
                   />
                   <View style={styles.aboutAppCopy}>
-                    <Text style={styles.label}>{appConfig.expo.name}</Text>
-                    <Text style={styles.sectionDescription}>Version {appConfig.expo.version}</Text>
+                    <Text accessibilityRole="header" style={styles.aboutAppName}>{appConfig.expo.name}</Text>
+                    <Text style={styles.aboutDetailValue}>Version {appConfig.expo.version}</Text>
+                    <Text style={styles.aboutDetailLabel}>Developed by {APP_DEVELOPER}</Text>
                   </View>
                 </View>
-                <View style={styles.aboutDetailList}>
-                  <View style={styles.aboutDetailRow}>
-                    <Text style={styles.aboutDetailLabel}>Developer</Text>
-                    <Text style={styles.aboutDetailHighlight}>{APP_DEVELOPER}</Text>
-                  </View>
-                  <View style={styles.sectionDivider} />
-                  <View style={styles.aboutDetailRow}>
-                    <Text style={styles.aboutDetailLabel}>Android package</Text>
-                    <Text style={styles.aboutDetailValue}>{appConfig.expo.android.package}</Text>
-                  </View>
-                  <View style={styles.sectionDivider} />
-                  <View style={styles.aboutDetailRow}>
-                    <Text style={styles.aboutDetailLabel}>Privacy</Text>
-                    <Text style={styles.aboutDetailValue}>No account required. Preferences and Quran progress are stored on this device.</Text>
-                  </View>
-                  <View style={styles.sectionDivider} />
-                  <View style={styles.aboutDetailRow}>
-                    <Text style={styles.aboutDetailLabel}>Offline use</Text>
-                    <Text style={styles.aboutDetailValue}>Prayer times, Qibla, Quran text, and downloaded recitations.</Text>
-                  </View>
-                  <View style={styles.sectionDivider} />
-                  <View style={styles.aboutDetailRow}>
-                    <Text style={styles.aboutDetailLabel}>Internet use</Text>
-                    <Text style={styles.aboutDetailValue}>City lookup, widget weather, and streaming or downloading recitations.</Text>
-                  </View>
+                <View style={styles.card}>
+                  <Text accessibilityRole="header" style={styles.label}>Features</Text>
+                  {([
+                    ['mosque', 'Prayers & Azan', 'Prayer schedules, ACJU timetables, advance reminders, full-screen Azan, post-Azan dua, and home-screen widgets.'],
+                    ['compass-outline', 'Qibla Direction', 'A live compass that uses your location and device heading to point toward the Qibla.'],
+                    ['book-open-page-variant-outline', 'Quran & Duas', '114 surahs, a Juz index, everyday duas, Arabic letter lessons, and background audio. Quran translations include English, Tamil, and Sinhala.'],
+                  ] as const).map(([icon, title, detail]) => (
+                    <View key={title} style={styles.aboutDetailRow}>
+                      <View style={styles.sectionIcon}>
+                        <MaterialCommunityIcons name={icon} size={19} color={colors.accent} />
+                      </View>
+                      <View style={styles.aboutAppCopy}>
+                        <Text style={styles.aboutDetailLabel}>{title}</Text>
+                        <Text style={styles.aboutDetailValue}>{detail}</Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+                <View style={styles.card}>
+                  <Text accessibilityRole="header" style={styles.label}>Privacy & connectivity</Text>
+                  {([
+                    ['shield-account-outline', 'Stored on your device', 'Preferences, bookmarks, favourite duas, and reading progress are saved locally. No account is required.'],
+                    ['wifi-off', 'Available offline', 'Prayer times for your saved location, Qibla, Quran and dua text, and downloaded recitations.'],
+                    ['wifi', 'Uses internet access', 'City lookup, widget weather, ACJU timetable updates, and streaming or downloading recitations.'],
+                  ] as const).map(([icon, title, detail]) => (
+                    <View key={title} style={styles.aboutDetailRow}>
+                      <View style={styles.sectionIcon}>
+                        <MaterialCommunityIcons name={icon} size={19} color={colors.accent} />
+                      </View>
+                      <View style={styles.aboutAppCopy}>
+                        <Text style={styles.aboutDetailLabel}>{title}</Text>
+                        <Text style={styles.aboutDetailValue}>{detail}</Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+                <View style={styles.card}>
+                  <Text accessibilityRole="header" style={styles.label}>Data credits</Text>
+                  {([
+                    ['ACJU', 'Sri Lankan prayer timetables', 'https://www.acju.lk/prayer-times/'],
+                    ['Open-Meteo', 'Widget weather ? CC BY 4.0', 'https://open-meteo.com/en/licence'],
+                  ] as const).map(([name, detail, url]) => (
+                    <Pressable
+                      key={name}
+                      accessibilityRole="link"
+                      onPress={() => void Linking.openURL(url).catch(() => showNotice(`Could not open ${name} credits.`))}
+                      style={styles.aboutDetailRow}
+                    >
+                      <View style={styles.aboutAppCopy}>
+                        <Text style={styles.aboutDetailLabel}>{name}</Text>
+                        <Text style={styles.aboutDetailValue}>{detail}</Text>
+                      </View>
+                      <MaterialCommunityIcons name="open-in-new" size={17} color={colors.accent} />
+                    </Pressable>
+                  ))}
+                </View>
+                <View style={styles.aboutPackage}>
+                  <Text style={styles.aboutDetailLabel}>Android package</Text>
+                  <Text selectable style={styles.aboutDetailValue}>{appConfig.expo.android.package}</Text>
                 </View>
               </View>
             )}
@@ -2468,6 +2943,175 @@ function Home() {
         )}
       </Animated.ScrollView>
       )}
+      {playerTrack && (
+        <Animated.View pointerEvents={activePlayerTrack ? 'box-none' : 'none'}
+          accessibilityElementsHidden={!activePlayerTrack}
+          importantForAccessibility={activePlayerTrack ? 'auto' : 'no-hide-descendants'}
+          style={[styles.floatingPlayerDock, { bottom: safeBottom + navigationClearance + 12 }, playerMotion]}>
+          {backgroundTrack && (
+            <View pointerEvents="box-none" style={styles.floatingPlayerWidth}>
+              <Animated.View
+                pointerEvents={playerOptionsOpen ? 'auto' : 'none'}
+                accessibilityElementsHidden={!playerOptionsOpen}
+                importantForAccessibility={playerOptionsOpen ? 'auto' : 'no-hide-descendants'}
+                onTouchStart={(event) => event.stopPropagation()}
+                style={[
+                  styles.card,
+                  styles.floatingPlayerOptions,
+                  { opacity: playerOptionsProgress },
+                ]}>
+                <Pressable accessibilityRole="button" accessibilityLabel={`Change playback speed, currently ${globalAudioStatus.playbackRate} times`}
+                  style={styles.floatingPlayerOption}
+                  onPress={() => setRecitationRate(globalAudioPlayer, globalAudioStatus.playbackRate === 1 ? 0.75
+                    : globalAudioStatus.playbackRate === 0.75 && backgroundTrack.surah !== undefined ? 1.25 : 1)}>
+                  <Text style={styles.floatingPlayerTitle}>{globalAudioStatus.playbackRate}×</Text>
+                </Pressable>
+                {backgroundTrack.surah !== undefined && (
+                  <Pressable accessibilityRole="switch" accessibilityLabel="Repeat ayah"
+                    accessibilityState={{ checked: globalAudioStatus.loop === 'single' }}
+                    style={styles.floatingPlayerOption}
+                    onPress={() => { globalAudioPlayer.loop = globalAudioStatus.loop === 'single' ? 'none' : 'single'; }}>
+                    <MaterialCommunityIcons
+                      name={globalAudioStatus.loop === 'single' ? 'repeat-once' : 'repeat-off'}
+                      size={22}
+                      color={globalAudioStatus.loop === 'single' ? colors.accent : colors.muted}
+                    />
+                  </Pressable>
+                )}
+                <Pressable accessibilityRole="button" accessibilityLabel="Stop audio"
+                  onPress={stopBackgroundAudio} style={styles.floatingPlayerOption}>
+                  <MaterialCommunityIcons name="stop" size={22} color={colors.accent} />
+                </Pressable>
+              </Animated.View>
+            </View>
+          )}
+          {switchTrack && (
+            <Animated.View pointerEvents={switchTarget ? 'auto' : 'none'}
+              accessibilityElementsHidden={!switchTarget}
+              importantForAccessibility={switchTarget ? 'auto' : 'no-hide-descendants'}
+              onLayout={({ nativeEvent }) => setSwitchHeight(nativeEvent.layout.height)}
+              style={[styles.floatingSwitchDock, switchMotion]}>
+              <Pressable accessibilityRole="button" disabled={!switchTarget}
+                onPress={() => { if (switchTarget) playSharedAudio(switchTarget); }}
+                style={[styles.card, styles.floatingSwitchButton]}>
+                <MaterialCommunityIcons name="play-circle-outline" size={19} color={colors.accent} />
+                <Text style={styles.floatingSwitchText} numberOfLines={2}>
+                  Stop &amp; play {switchTrack.surahName ?? switchTrack.title}
+                </Text>
+              </Pressable>
+            </Animated.View>
+          )}
+          <View onTouchStart={(event) => event.stopPropagation()}
+            onLayout={({ nativeEvent }) => { if (activePlayerTrack) setPlayerHeight(nativeEvent.layout.height); }}
+            style={[styles.card, styles.floatingPlayerWidth, styles.floatingPlayer, !activePlayerTrack && { minHeight: playerHeight }]}>
+            <View style={styles.floatingPlayerRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open playing audio page"
+              onPress={() => {
+                const target = playerTrack;
+                if (!backgroundTrack || (tab === 'Recite' && selectedAudio && (
+                  target.surah !== undefined ? target.surah === selectedAudio.surah : target.duaId === selectedAudio.duaId
+                ))) return;
+                setTab('Recite');
+                if (target.surah !== undefined) {
+                  setOpenAudioTarget({
+                    kind: 'surah',
+                    surah: target.surah,
+                    ayah: target.ayah ?? 1,
+                    nonce: Date.now(),
+                  });
+                } else if (target.duaId) {
+                  setOpenAudioTarget({
+                    kind: 'dua',
+                    duaId: target.duaId,
+                    nonce: Date.now(),
+                  });
+                }
+              }}
+              style={styles.floatingPlayerMeta}
+            >
+              <View style={[styles.floatingPlayerIcon, playerTrack.iconBg ? { backgroundColor: playerTrack.iconBg } : null]}>
+                {playerTrack.iconName === 'dua-hands' ? (
+                  <FontAwesome6 name="hands-holding" size={14} color={playerTrack.iconColor ?? colors.accent} />
+                ) : (
+                  <MaterialCommunityIcons
+                    name={(playerTrack.iconName ?? 'book-open-page-variant-outline') as keyof typeof MaterialCommunityIcons.glyphMap}
+                    size={18}
+                    color={playerTrack.iconColor ?? colors.accent}
+                  />
+                )}
+              </View>
+              <View style={styles.floatingPlayerCopy}>
+                <Text style={styles.floatingPlayerTitle} numberOfLines={1}>{playerTrack.surahName ?? playerTrack.title}</Text>
+                <Text style={styles.floatingPlayerDetail} numberOfLines={1}>
+                  {playerTrack.surah === undefined
+                    ? 'Muhammad Jumah'
+                    : `Ayah ${playerTrack.ayah ?? 1}/${playerTrack.totalVerses} · Alafasy`}
+                </Text>
+              </View>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={playerLoading ? 'Loading audio' : playerPlaying ? 'Pause audio' : 'Play audio'}
+              accessibilityState={{ busy: playerLoading, disabled: playerLoading }}
+              disabled={playerLoading}
+              onPress={() => {
+                if (playerPlaying) globalAudioPlayer.pause();
+                else if (backgroundTrack) globalAudioPlayer.play();
+                else playSharedAudio(playerTrack);
+              }}
+              style={styles.floatingPlayerButton}
+              hitSlop={6}
+            >
+              {playerLoading ? <ActivityIndicator size="small" color={colors.accent} /> : <MaterialCommunityIcons
+                name={playerPlaying ? 'pause' : 'play'}
+                size={21}
+                color={colors.accent}
+              />}
+            </Pressable>
+            {backgroundTrack?.surah !== undefined && (
+              <Pressable accessibilityRole="button" accessibilityLabel="Next ayah"
+                disabled={currentAyah >= (backgroundTrack.totalVerses ?? 0)}
+                onPress={() => globalAudioPlayer.next()} style={styles.floatingPlayerButton}>
+                <MaterialCommunityIcons name="skip-next" size={20} color={colors.accent} />
+              </Pressable>
+            )}
+            {backgroundTrack && (
+              <Pressable accessibilityRole="button" accessibilityLabel="Playback options"
+                accessibilityState={{ expanded: playerOptionsOpen }}
+                onPress={() => setPlayerOptionsOpen((open) => !open)} style={styles.floatingPlayerButton}>
+                <MaterialCommunityIcons name="dots-vertical" size={22} color={colors.accent} />
+              </Pressable>
+            )}
+            </View>
+            {backgroundTrack && globalAudioStatus.isLoaded && globalAudioStatus.duration > 0 && (
+              <View style={styles.floatingPlayerSeek}>
+                <Text style={styles.floatingPlayerTime}>{formatAudioTime(Math.min(seekPosition ?? globalAudioStatus.currentTime, globalAudioStatus.duration))}</Text>
+                <Slider style={styles.floatingPlayerSlider} accessibilityLabel="Seek within recitation"
+                  minimumValue={0} maximumValue={globalAudioStatus.duration}
+                  value={Math.min(seekPosition ?? globalAudioStatus.currentTime, globalAudioStatus.duration)}
+                  minimumTrackTintColor={colors.accent} maximumTrackTintColor={colors.muted} thumbTintColor={colors.accent}
+                  onSlidingStart={(seconds) => {
+                    seekRequest.current += 1;
+                    seeking.current = true;
+                    setSeekPosition(seconds);
+                  }}
+                  onValueChange={(seconds) => { if (seeking.current) setSeekPosition(seconds); }}
+                  onSlidingComplete={(seconds) => {
+                    seeking.current = false;
+                    const request = ++seekRequest.current;
+                    setSeekPosition(seconds);
+                    void globalAudioPlayer.seekTo(seconds).catch(() => showNotice('Audio could not seek.')).finally(() => {
+                      if (seekRequest.current === request) setSeekPosition(undefined);
+                    });
+                  }} />
+                <Text style={styles.floatingPlayerTime}>{formatAudioTime(globalAudioStatus.duration)}</Text>
+              </View>
+            )}
+          </View>
+        </Animated.View>
+      )}
       {navigationVisible && (
         <View pointerEvents="box-none" style={[styles.navigationDock, { bottom: safeBottom + FLOATING_NAV_GAP }]}>
           <Animated.View
@@ -2481,6 +3125,7 @@ function Home() {
                 <Pressable
                   key={item}
                   accessibilityRole="tab"
+                  accessibilityLabel={item === 'Directions' ? 'Qibla' : item}
                   accessibilityState={{ selected: tab === item }}
                   onPress={() => {
                     if (item === 'Settings' || (tab === 'Settings' && settingsSection)) openSettingsSection();
@@ -2506,7 +3151,7 @@ function Home() {
                         color={tab === item ? colors.accent : colors.muted}
                       />
                     : <MaterialCommunityIcons
-                        name={item === 'Quran'
+                        name={item === 'Recite'
                           ? 'book-open-page-variant-outline'
                           : item === 'Directions'
                             ? 'compass-outline'
@@ -2514,7 +3159,9 @@ function Home() {
                         size={22}
                         color={tab === item ? colors.accent : colors.muted}
                       />}
-                  <Text style={[styles.tabLabel, tab === item && styles.selectedTabLabel]}>{item}</Text>
+                  <Text style={[styles.tabLabel, tab === item && styles.selectedTabLabel]}>
+                    {item === 'Directions' ? 'Qibla' : item}
+                  </Text>
                 </Pressable>
               );
             })}
@@ -2596,14 +3243,25 @@ function Home() {
       )}
       {!splashVisible && !!notice && (
         <View pointerEvents="box-none" style={[styles.noticeOverlay, { top: safeTop + 8 }]}>
-          <View style={[styles.card, styles.noticeCard]}>
+          <Animated.View
+            style={[
+              styles.card,
+              styles.noticeCard,
+              {
+                opacity: noticeProgress,
+                transform: [{
+                  translateY: noticeProgress.interpolate({ inputRange: [0, 1], outputRange: [-40, 0] }),
+                }],
+              },
+            ]}
+          >
             <MaterialCommunityIcons accessible={false} name="information-outline" size={20} color={colors.accent} />
             <Text accessibilityLiveRegion="polite" style={styles.floatingNoticeText}>{notice}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Dismiss notification"
               onPress={dismissNotice} style={styles.noticeDismiss}>
               <MaterialCommunityIcons name="close" size={20} color={colors.muted} />
             </Pressable>
-          </View>
+          </Animated.View>
         </View>
       )}
       {splashVisible && (
@@ -2810,9 +3468,18 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   dangerLink: { color: '#8a3b32', fontSize: 14, fontWeight: '700' },
   settingsBackButton: { width: 44, height: 44, borderRadius: 14, backgroundColor: '#e9f3e9',
     alignItems: 'center', justifyContent: 'center' },
-  settingsMenu: { paddingHorizontal: 14, paddingVertical: 2, gap: 0 },
-  settingsMenuRow: { minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 10 },
-  settingsMenuDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#e1e9e1' },
+  settingsMenu: { gap: 12 },
+  settingsMenuRow: { minHeight: 86, flexDirection: 'row', alignItems: 'center', gap: 13, padding: 14 },
+  settingsMenuLocation: { minHeight: 96, backgroundColor: '#f5f8f4', borderColor: '#d8e6d9' },
+  settingsMenuPressed: { opacity: 0.78 },
+  settingsMenuIcon: {
+    width: 48, height: 48, borderRadius: 16, backgroundColor: '#e9f3e9',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  settingsMenuFlag: { fontSize: 25 },
+  settingsMenuCopy: { flex: 1, minWidth: 0, gap: 4 },
+  settingsMenuTitle: { color: '#17352c', fontSize: 15, fontWeight: '700' },
+  settingsMenuSummary: { color: '#718278', fontSize: 13, lineHeight: 18 },
   sectionIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: '#e9f3e9',
     alignItems: 'center', justifyContent: 'center' },
   sectionTitleBlock: { flex: 1, gap: 3 },
@@ -2889,14 +3556,20 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   volumeValue: { color: '#235341', fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] },
   prayerAlertSettings: { backgroundColor: '#eef4ed', borderRadius: 14, padding: 12, gap: 12 },
   reminderSettingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  reminderTimeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  reminderTimeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 10, rowGap: 6 },
+  minuteRowLabel: { maxWidth: '100%' },
   reminderCopy: { flex: 1, gap: 3 },
-  reminderStepper: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  stepperButton: { width: 32, height: 32, borderRadius: 11, backgroundColor: '#fff',
-    borderWidth: 1, borderColor: '#d8e4d8', alignItems: 'center', justifyContent: 'center' },
-  minuteField: { flexDirection: 'row', alignItems: 'center', minHeight: 40, paddingRight: 8,
+  advanceNoticeSettings: { gap: 12 },
+  advanceNoticeTimeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  advanceNoticeTimeLabel: { flexGrow: 1, flexBasis: 74, flexShrink: 1, minWidth: 0 },
+  reminderToneSettings: { gap: 8 },
+  reminderToneList: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  reminderToneOption: { flexBasis: '28%', minWidth: 62 },
+  reminderStepper: { width: 156, maxWidth: '100%', flexShrink: 1, marginStart: 'auto', flexDirection: 'row', alignItems: 'center',
     borderWidth: 1, borderColor: '#dce6dc', borderRadius: 11, backgroundColor: '#f8faf7' },
-  minuteInput: { width: 44, paddingHorizontal: 4, paddingVertical: 6,
+  stepperButton: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
+  minuteField: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' },
+  minuteInput: { flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 0, paddingVertical: 6,
     color: '#17352c', fontSize: 14, fontWeight: '800', textAlign: 'center',
     fontVariant: ['tabular-nums'] },
   minuteUnit: { color: '#596c60', fontSize: 12 },
@@ -3209,6 +3882,31 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
     backgroundColor: '#f1f5ef', borderRadius: 14, padding: 12, marginTop: 4 },
   directionHintText: { flex: 1, flexShrink: 1 },
   navigationDock: { position: 'absolute', left: 14, right: 14, alignItems: 'center', zIndex: 10 },
+  floatingPlayerDock: { position: 'absolute', left: 14, right: 14, alignItems: 'center', zIndex: 11 },
+  floatingSwitchDock: { width: '100%', maxWidth: 520, alignItems: 'center', marginBottom: 8 },
+  floatingSwitchButton: { flexDirection: 'row', alignItems: 'center', minHeight: 44,
+    paddingVertical: 8, paddingHorizontal: 13, borderRadius: 22, gap: 7, maxWidth: '100%' },
+  floatingSwitchText: { flexShrink: 1, color: '#235341', fontSize: 13, fontWeight: '700' },
+  floatingPlayerWidth: { width: '100%', maxWidth: 520 },
+  floatingPlayer: {
+    paddingHorizontal: 14, paddingVertical: 8, gap: 0, borderRadius: 20,
+    elevation: 10, shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 14, shadowOffset: { width: 0, height: 6 },
+  },
+  floatingPlayerRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  floatingPlayerSeek: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  floatingPlayerSlider: { flex: 1, minWidth: 0, height: 34 },
+  floatingPlayerTime: { color: '#718278', fontSize: 11, fontVariant: ['tabular-nums'] },
+  floatingPlayerOptions: {
+    alignSelf: 'flex-end', marginEnd: 10, marginBottom: 8, borderRadius: 16,
+    flexDirection: 'row', gap: 4, paddingHorizontal: 4, paddingVertical: 2,
+  },
+  floatingPlayerOption: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  floatingPlayerMeta: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  floatingPlayerIcon: { width: 32, height: 32, borderRadius: 10, backgroundColor: '#e9f3e9', alignItems: 'center', justifyContent: 'center' },
+  floatingPlayerCopy: { flex: 1, minWidth: 0, gap: 1 },
+  floatingPlayerTitle: { color: '#17352c', fontSize: 15, fontWeight: '700' },
+  floatingPlayerDetail: { color: '#718278', fontSize: 11, fontWeight: '600' },
+  floatingPlayerButton: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   navigation: { width: '100%', maxWidth: 520, flexDirection: 'row', gap: 4, padding: 5,
     borderRadius: 22, borderWidth: 1, borderColor: '#e1e9e1', backgroundColor: '#fff',
     elevation: 8, shadowColor: '#17352c', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.17, shadowRadius: 12 },
@@ -3218,27 +3916,14 @@ const lightStyleDefinitions: Record<string, AppStyleDefinition> = {
   tabLabel: { color: '#718278', fontSize: 12, fontWeight: '600' },
   selected: { backgroundColor: '#e5f0e5' },
   selectedTabLabel: { color: '#235341', fontWeight: '800' },
-  aboutAppHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  aboutAppCopy: { flex: 1, gap: 3 },
-  aboutDetailList: {
-    backgroundColor: '#f5f8f4',
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderWidth: 1,
-    borderColor: '#e5ece4',
-    gap: 2,
-  },
-  aboutDetailRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 12,
-    paddingVertical: 8,
-  },
-  aboutDetailLabel: { flexBasis: '33%', flexShrink: 1, color: '#718278', fontSize: 13, lineHeight: 18, fontWeight: '600' },
-  aboutDetailValue: { flex: 1, minWidth: 0, color: '#17352c', fontSize: 13, lineHeight: 18, textAlign: 'right' },
-  aboutDetailHighlight: { color: '#235341', fontSize: 14, fontWeight: '800', textAlign: 'right' },
+  aboutPage: { gap: 12 },
+  aboutAppHeader: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  aboutAppCopy: { flex: 1, minWidth: 0, gap: 4 },
+  aboutAppName: { color: '#17352c', fontSize: 22, fontWeight: '800' },
+  aboutDetailRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 5 },
+  aboutDetailLabel: { color: '#17352c', fontSize: 14, lineHeight: 19, fontWeight: '700' },
+  aboutDetailValue: { color: '#718278', fontSize: 13, lineHeight: 19 },
+  aboutPackage: { gap: 3, paddingHorizontal: 18, paddingVertical: 8 },
 };
 
 const darkBackgroundColors: Record<string, string> = {

@@ -157,6 +157,18 @@ module.exports = function withPrayerAlarm(config) {
         fs.copyFileSync(source, path.join(rawDirectory, targetName));
       }
 
+      const duaAfterAzanSource = path.join(
+        modConfig.modRequest.projectRoot,
+        'src',
+        'quran',
+        'data',
+        'dua-audio',
+        'OD-025.mp3',
+      );
+      if (fs.existsSync(duaAfterAzanSource)) {
+        fs.copyFileSync(duaAfterAzanSource, path.join(rawDirectory, 'dua_after_azan.mp3'));
+      }
+
       const drawableDirectory = path.join(
         modConfig.modRequest.platformProjectRoot,
         'app',

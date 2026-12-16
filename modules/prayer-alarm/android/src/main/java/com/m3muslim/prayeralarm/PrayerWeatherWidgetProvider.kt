@@ -1,12 +1,9 @@
 package com.m3muslim.prayeralarm
 
-import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.RemoteViews
@@ -63,9 +60,6 @@ class PrayerWeatherWidgetProvider : AppWidgetProvider() {
       val temperature = weather?.optDouble("temperature")?.takeIf { it.isFinite() && age in 0 until 6 * 60 * 60 * 1000L }
       val condition = if (temperature != null && weather != null) condition(weather.optInt("code"), weather.optBoolean("isDay"))
         else "—" to "Weather unavailable"
-      val source = PendingIntent.getActivity(context, 9385,
-        Intent(Intent.ACTION_VIEW, Uri.parse("https://open-meteo.com/")),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
       ids.forEach { id ->
         val views = RemoteViews(context.packageName, R.layout.prayer_weather_clock_widget)
@@ -75,10 +69,8 @@ class PrayerWeatherWidgetProvider : AppWidgetProvider() {
         views.setString(R.id.widget_live_clock, "setTimeZone", zone.id)
         views.setTextViewText(R.id.widget_temperature, temperature?.let { "${it.roundToInt()}°C" } ?: "—")
         views.setTextViewText(R.id.widget_weather_icon, condition.first)
-        views.setContentDescription(R.id.widget_weather_icon, condition.second)
-        views.setTextViewText(R.id.widget_weather_source,
-          if (temperature != null && age >= 90 * 60 * 1000L) "Cached · Open-Meteo" else "Open-Meteo")
-        views.setOnClickPendingIntent(R.id.widget_weather_source, source)
+        views.setContentDescription(R.id.widget_weather_icon,
+          if (temperature != null && age >= 90 * 60 * 1000L) "Cached weather, ${condition.second}" else condition.second)
         views.setOnClickPendingIntent(R.id.widget_root, PrayerTimesWidgetProvider.openAppIntent(context, id))
         PrayerClockWeatherWidgetProvider.setPrayerTimes(context, views, prayers, nextPrayer, now, zone)
         manager.updateAppWidget(id, views)

@@ -25,13 +25,13 @@ export const calculationMethodOptions = [
 export type CalculationMethodId = (typeof calculationMethodOptions)[number]['id'];
 export type AsrMethod = 'standard' | 'hanafi';
 export type PrayerCalculationSettings = {
-  calculationMethod: CalculationMethodId;
+  calculationMethod: CalculationMethodId | 'automatic';
   asrMethod: AsrMethod;
   adjustments: Record<PrayerKey, number>;
 };
 
 export const defaultPrayerCalculationSettings: PrayerCalculationSettings = {
-  calculationMethod: 'MuslimWorldLeague',
+  calculationMethod: 'automatic',
   asrMethod: 'standard',
   adjustments: { Fajr: 0, Dhuhr: 0, Asr: 0, Maghrib: 0, Isha: 0 },
 };
@@ -55,12 +55,22 @@ export function calculationMethodsForLocation(position?: Position) {
   return calculationMethodOptions.filter(({ id }) => id !== 'ACJU' || acjuZone(position) !== undefined);
 }
 
+export function resolveCalculationMethod(
+  position: Position | undefined,
+  method: PrayerCalculationSettings['calculationMethod'],
+): CalculationMethodId {
+  if (method === 'automatic') return acjuZone(position) === undefined ? 'MuslimWorldLeague' : 'ACJU';
+  if (method === 'ACJU' && acjuZone(position) === undefined) return 'MuslimWorldLeague';
+  return method;
+}
+
 export function dailyPrayerSchedule(
   position: Position & { timeZoneId?: string },
   date: Date,
   settings: PrayerCalculationSettings = defaultPrayerCalculationSettings,
 ) {
-  if (settings.calculationMethod === 'ACJU') {
+  const selectedMethod = resolveCalculationMethod(position, settings.calculationMethod);
+  if (selectedMethod === 'ACJU') {
     const minutes = acjuPrayerMinutes(position, date);
     if (minutes) {
       // The ACJU tables are in Sri Lanka standard time (UTC+05:30).
@@ -80,7 +90,7 @@ export function dailyPrayerSchedule(
     }
   }
   const coordinates = new Coordinates(position.latitude, position.longitude);
-  const method = settings.calculationMethod === 'ACJU' ? 'MuslimWorldLeague' : settings.calculationMethod;
+  const method = selectedMethod === 'ACJU' ? 'MuslimWorldLeague' : selectedMethod;
   const parameters = calculationMethods[method]();
   parameters.highLatitudeRule = HighLatitudeRule.recommended(coordinates);
   parameters.madhab = settings.asrMethod === 'hanafi' ? Madhab.Hanafi : Madhab.Shafi;

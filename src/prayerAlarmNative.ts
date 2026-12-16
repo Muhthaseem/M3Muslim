@@ -1,15 +1,21 @@
 import { requireOptionalNativeModule } from 'expo';
 import type { PrayerAlarmEvent } from './prayerAlarm';
 import type { PrayerWidgetData } from './prayerWidget';
+import type { ReminderToneId } from './azan';
 
 type PrayerAlarmNativeModule = {
   ensureNotificationChannels: () => void;
+  allowsPrayerSound?: () => boolean;
+  hasRecitationPlaybackService?: () => boolean;
+  previewReminderTone?: (tone: ReminderToneId, volume: number) => Promise<void>;
+  stopReminderTonePreview?: () => Promise<void>;
   replaceSchedule: (schedule: string) => Promise<void>;
   updatePrayerWidget: (data: string) => Promise<void>;
   requestWidgetPin: (automatic: boolean) => boolean;
   requestPrayerCountdownWidgetPin: (automatic: boolean) => boolean;
   requestPrayerLiveClockWidgetPin?: () => boolean;
   requestPrayerWeatherWidgetPin?: () => boolean;
+  requestPrayerScheduleWidgetPin?: () => boolean;
   formatHijriDate?: (timestamp: number, zoneId: string) => string;
   canUseFullScreenIntent?: () => boolean;
   requestFullScreenIntentAccess?: () => boolean;
@@ -20,7 +26,24 @@ type PrayerAlarmNativeModule = {
 const nativeModule = requireOptionalNativeModule<PrayerAlarmNativeModule>('M3MuslimPrayerAlarm');
 
 export const prayerAlarmNativeAvailable = nativeModule !== null;
+export const reminderTonesAvailable = typeof nativeModule?.previewReminderTone === 'function';
 export const alarmOverAppsAccessAvailable = typeof nativeModule?.requestAlarmOverAppsAccess === 'function';
+
+export function allowsPrayerSound() {
+  return nativeModule?.allowsPrayerSound?.() ?? true;
+}
+
+export function hasRecitationPlaybackService() {
+  return nativeModule?.hasRecitationPlaybackService?.() ?? false;
+}
+
+export function previewReminderTone(tone: ReminderToneId, volume: number) {
+  return nativeModule?.previewReminderTone?.(tone, volume / 100) ?? Promise.resolve();
+}
+
+export function stopReminderTonePreview() {
+  return nativeModule?.stopReminderTonePreview?.() ?? Promise.resolve();
+}
 
 export function ensurePrayerAlarmChannels() {
   nativeModule?.ensureNotificationChannels();
@@ -52,6 +75,10 @@ export function requestPrayerLiveClockWidgetPin() {
 
 export function requestPrayerWeatherWidgetPin() {
   return nativeModule?.requestPrayerWeatherWidgetPin?.() ?? false;
+}
+
+export function requestPrayerScheduleWidgetPin() {
+  return nativeModule?.requestPrayerScheduleWidgetPin?.() ?? false;
 }
 
 export function formatPrayerHijriDate(date: Date, timeZone?: string) {

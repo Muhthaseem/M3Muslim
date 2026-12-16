@@ -33,7 +33,7 @@ class PrayerLiveClockWidgetProvider : PrayerTimesWidgetProvider() {
     ) {
       ids.forEach { id ->
         val height = PrayerTimelineChart.heightForWidget(manager.getAppWidgetOptions(id), besideClock = true)
-        val chart = PrayerTimelineChart.render(today, now, upcoming, timeZone, height, withAzanTimes = true)
+        val chart = PrayerTimelineChart.render(today, now, upcoming, timeZone, height, besideClock = true)
         val views = RemoteViews(context.packageName, R.layout.prayer_live_clock_widget)
         views.setTextViewText(R.id.widget_date, date)
         views.setTextViewText(R.id.widget_hijri, hijriDate)
